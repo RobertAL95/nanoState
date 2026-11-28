@@ -1,0 +1,12 @@
+{
+  "name": "nanostate-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight state management and deterministic effect orchestration for React",
+  "scripts": {
+    "build": "pnpm -r --if-present run build",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "pnpm -r --if-present run test"
+  }
+}
