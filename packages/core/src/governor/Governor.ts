@@ -1,36 +1,70 @@
 import type { GovernorDefinition, StateFactory } from '../contracts/index.js';
 import { State } from '../state/State.js';
 import { Dispatcher } from '../dispatcher/Dispatcher.js';
+
+interface StateLifecycle {
+  seal: () => void;
+  dispose: () => void;
+}
+
 export class Governor<S extends object> {
   readonly #name: string;
   readonly #definition: GovernorDefinition<S>;
+
   constructor(name: string, definition: GovernorDefinition<S>) {
-    if (!name.trim()) throw new Error('Governor name required');
-    this.#name = name; this.#definition = definition;
+    if (!name.trim()) {
+      throw new Error('Governor name required');
+    }
+
+    this.#name = name;
+    this.#definition = definition;
     Object.freeze(this);
   }
+
+  // Cada instancia tiene sus propios estados y dispatcher.
   readonly instantiate = () => {
     const dispatcher = new Dispatcher();
-    const names = new Set<string>();
-    const lifecycle: {seal: () => void; dispose: () => void}[] = [];
-    let open = true;
-    const state: StateFactory = <T>(name: string, initial: T) => {
-      if (!open || !name.trim() || names.has(name)) throw new Error('Invalid state declaration');
-      names.add(name);
-      const node = new State(initial, dispatcher);
-      lifecycle.push(node);
-      return node.port;
+    const registeredNames = new Set<string>();
+    const registeredStates: StateLifecycle[] = [];
+    let registrationOpen = true;
+
+    const createState: StateFactory = (name, initial) => {
+      if (!registrationOpen || !name.trim() || registeredNames.has(name)) {
+        throw new Error('Invalid state declaration');
+      }
+
+      const newState = new State(initial, dispatcher);
+
+      registeredNames.add(name);
+      registeredStates.push(newState);
+
+      // El consumidor recibe la fachada, no la clase interna.
+      return newState.port;
     };
-    let states: S;
+
+    const dispose = () => {
+      for (const state of registeredStates) {
+        state.dispose();
+      }
+    };
+
     try {
-      states = this.#definition(Object.freeze({state}));
-      open = false;
-      for (const node of lifecycle) node.seal();
+      const states = this.#definition(Object.freeze({ state: createState }));
+      registrationOpen = false;
+
+      for (const state of registeredStates) {
+        state.seal();
+      }
+
+      return Object.freeze({
+        name: this.#name,
+        states: Object.freeze(states),
+        dispose
+      });
     } catch (error) {
-      open = false;
-      for (const node of lifecycle) node.dispose();
+      registrationOpen = false;
+      dispose();
       throw error;
     }
-    return Object.freeze({name: this.#name, states: Object.freeze(states), dispose: () => { for (const node of lifecycle) node.dispose(); }});
   };
 }
