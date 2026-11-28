@@ -1,0 +1,47 @@
+import type { StatePort, Listener, SetOptions, Effect, ExecutionResult } from '../contracts/index.js';
+import { Signal } from '../signal/Signal.js';
+import type { Dispatcher } from '../dispatcher/Dispatcher.js';
+export class State<T> {
+  #value: T;
+  readonly #initial: T;
+  #version = 0;
+  #sealed = false;
+  #disposed = false;
+  readonly #signals: Signal<T>[] = [];
+  readonly #listeners = new Set<Listener>();
+  readonly #dispatcher: Dispatcher;
+  readonly port: StatePort<T>;
+  constructor(initial: T, dispatcher: Dispatcher) {
+    this.#value = initial; this.#initial = initial; this.#dispatcher = dispatcher;
+    this.port = Object.freeze({getSnapshot: this.getSnapshot, getServerSnapshot: this.getServerSnapshot, subscribe: this.subscribe, set: this.set, signal: this.registerSignal});
+    Object.freeze(this);
+  }
+  readonly getSnapshot = (): T => this.#value;
+  readonly getServerSnapshot = (): T => this.#initial;
+  readonly subscribe = (listener: Listener): (() => void) => {
+    if (this.#disposed) throw new Error('State disposed');
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  };
+  readonly registerSignal = (index: number, name: string, effect: Effect<T>): void => {
+    if (this.#sealed || this.#disposed) throw new Error('Registration closed');
+    if (index !== this.#signals.length || !name.trim() || typeof effect !== 'function') throw new Error('Invalid signal declaration');
+    this.#signals.push(new Signal(index, name, effect));
+  };
+  readonly seal = () => { this.#sealed = true; };
+  readonly dispose = () => { this.#disposed = true; this.#dispatcher.cancel(this); this.#listeners.clear(); };
+  readonly set = async (value: T, options: SetOptions = {}): Promise<ExecutionResult> => {
+    if (!this.#sealed || this.#disposed) throw new Error('State unavailable');
+    const limit = this.#dispatcher.validate(options, this.#signals.length);
+    const silent = options.silent === true;
+    if (Object.is(value, this.#value)) return Object.freeze({status:'unchanged', version:this.#version, executed:Object.freeze([])});
+    const previous = this.#value;
+    this.#value = value;
+    const chain = this.#dispatcher.begin(this, ++this.#version, limit);
+    for (const listener of [...this.#listeners]) {
+      if (this.#disposed || chain.signal().aborted) break;
+      try { listener(); } catch { /* Subscriber failures must not break dispatch. */ }
+    }
+    return this.#dispatcher.run(this, chain, previous, value, this.#signals, silent);
+  };
+}
