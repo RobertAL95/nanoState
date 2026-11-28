@@ -1,0 +1,7 @@
+import { Governor } from './governor/Governor.js';
+import type { GovernorDefinition } from './contracts/index.js';
+export type { StatePort, StateFactory, GovernorDefinition, SetOptions, ExecutionResult, EffectContext, Effect } from './contracts/index.js';
+export const govern = <S extends object>(name: string, definition: GovernorDefinition<S>) => {
+  const governor = new Governor(name, definition);
+  return Object.freeze({instantiate: governor.instantiate});
+};
