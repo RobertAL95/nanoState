@@ -1,12 +1,26 @@
+// Los tipos describen qué datos recibe y devuelve cada parte del motor.
+// T representa el tipo del valor de un estado: number, string, etc.
 export type Listener = () => void;
-export type SetOptions = Readonly<{ until?: number; silent?: boolean }>;
-export type ChainStatus = 'completed' | 'failed' | 'cancelled' | 'unchanged' | 'silent';
-export type ExecutionResult = Readonly<{
-  status: ChainStatus;
-  version: number;
-  executed: readonly number[];
-  error?: unknown;
-}>;
+
+export interface SetOptions {
+  readonly until?: number;
+  readonly silent?: boolean;
+}
+
+export type ChainStatus =
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'unchanged'
+  | 'silent';
+
+export interface ExecutionResult {
+  readonly status: ChainStatus;
+  readonly version: number;
+  readonly executed: readonly number[];
+  readonly error?: unknown;
+}
+
 export interface EffectContext<T> {
   readonly previous: T;
   readonly value: T;
@@ -16,7 +30,10 @@ export interface EffectContext<T> {
   readonly index: number;
   readonly isCurrent: () => boolean;
 }
+
+// Un efecto puede terminar inmediatamente o devolver una promesa.
 export type Effect<T> = (context: EffectContext<T>) => void | Promise<void>;
+
 export interface StatePort<T> {
   readonly getSnapshot: () => T;
   readonly getServerSnapshot: () => T;
@@ -24,5 +41,12 @@ export interface StatePort<T> {
   readonly set: (value: T, options?: SetOptions) => Promise<ExecutionResult>;
   readonly signal: (index: number, name: string, effect: Effect<T>) => void;
 }
+
 export type StateFactory = <T>(name: string, initial: T) => StatePort<T>;
-export type GovernorDefinition<S extends object> = (tools: Readonly<{state: StateFactory}>) => S;
+
+export interface GovernorTools {
+  readonly state: StateFactory;
+}
+
+// S conserva los nombres y tipos de los estados devueltos por el usuario.
+export type GovernorDefinition<S extends object> = (tools: GovernorTools) => S;
