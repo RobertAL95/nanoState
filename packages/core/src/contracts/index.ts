@@ -2,10 +2,11 @@
 // T representa el tipo del valor de un estado: number, string, etc.
 export type Listener = () => void;
 
-export interface SetOptions {
-  readonly until?: number;
-  readonly silent?: boolean;
-}
+// Elegir exactamente una modalidad de propagación.
+export type SetOptions =
+  | { readonly until: number; readonly silent?: never; readonly all?: never }
+  | { readonly silent: true; readonly until?: never; readonly all?: never }
+  | { readonly all: true; readonly until?: never; readonly silent?: never };
 
 export type ChainStatus =
   | 'completed'
@@ -38,7 +39,7 @@ export interface StatePort<T> {
   readonly getSnapshot: () => T;
   readonly getServerSnapshot: () => T;
   readonly subscribe: (listener: Listener) => () => void;
-  readonly set: (value: T, options?: SetOptions) => Promise<ExecutionResult>;
+  readonly set: (value: T, options: SetOptions) => Promise<ExecutionResult>;
   readonly signal: (index: number, name: string, effect: Effect<T>) => void;
 }
 
