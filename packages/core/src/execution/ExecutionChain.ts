@@ -3,14 +3,18 @@ import type { ExecutionResult, ChainStatus } from '../contracts/index.js';
 export class ExecutionChain {
   readonly #controller = new AbortController();
   readonly #executed: number[] = [];
+  readonly #historyLimit: number;
+  #executedCount = 0;
+  #completedIterations = 0;
   readonly #id: string;
   readonly #version: number;
   readonly #limit: number;
 
-  constructor(id: string, version: number, limit: number) {
+  constructor(id: string, version: number, limit: number, historyLimit = 100) {
     this.#id = id;
     this.#version = version;
     this.#limit = limit;
+    this.#historyLimit = historyLimit;
 
     Object.freeze(this);
   }
@@ -25,8 +29,11 @@ export class ExecutionChain {
   };
 
   readonly record = (index: number) => {
-    this.#executed.push(index);
+    this.#executedCount += 1;
+    if (this.#executed.length < this.#historyLimit) this.#executed.push(index);
   };
+
+  readonly completeIteration = () => { this.#completedIterations += 1; };
 
   readonly result = (status: ChainStatus, error?: unknown): ExecutionResult => {
     // Devolver una copia para proteger el registro interno.
@@ -37,6 +44,9 @@ export class ExecutionChain {
         status,
         version: this.#version,
         executed,
+        completedIterations: this.#completedIterations,
+        executedCount: this.#executedCount,
+        historyTruncated: this.#executedCount > executed.length,
         error
       });
     }
@@ -44,7 +54,10 @@ export class ExecutionChain {
     return Object.freeze({
       status,
       version: this.#version,
-      executed
+      executed,
+      completedIterations: this.#completedIterations,
+      executedCount: this.#executedCount,
+      historyTruncated: this.#executedCount > executed.length
     });
   };
 }
