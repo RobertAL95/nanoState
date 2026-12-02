@@ -3,10 +3,25 @@
 export type Listener = () => void;
 
 // Elegir exactamente una modalidad de propagación.
+export interface IterationOptions {
+  readonly repeat?: number;
+  readonly blocking?: boolean;
+  readonly yieldEvery?: number;
+  readonly onComplete?: () => void | Promise<void>;
+}
+
+export interface ResourceOptions {
+  readonly recommendedIterations?: number;
+  readonly recommendedSignals?: number;
+  readonly continuousExecutionMs?: number;
+  readonly historyLimit?: number;
+  readonly warnings?: boolean;
+}
+
 export type SetOptions =
-  | { readonly until: number; readonly silent?: never; readonly all?: never }
+  | ({ readonly until: number; readonly silent?: never; readonly all?: never } & IterationOptions)
   | { readonly silent: true; readonly until?: never; readonly all?: never }
-  | { readonly all: true; readonly until?: never; readonly silent?: never };
+  | ({ readonly all: true; readonly until?: never; readonly silent?: never } & IterationOptions);
 
 export type ChainStatus =
   | 'completed'
@@ -20,6 +35,9 @@ export interface ExecutionResult {
   readonly version: number;
   readonly executed: readonly number[];
   readonly error?: unknown;
+  readonly completedIterations?: number;
+  readonly executedCount?: number;
+  readonly historyTruncated?: boolean;
 }
 
 export interface EffectContext<T> {
@@ -29,6 +47,10 @@ export interface EffectContext<T> {
   readonly version: number;
   readonly signal: AbortSignal;
   readonly index: number;
+  readonly iteration: number;
+  readonly totalIterations: number;
+  readonly isLastIteration: boolean;
+  readonly set: <V>(state: StatePort<V>, value: V, options: SetOptions) => Promise<ExecutionResult>;
   readonly isCurrent: () => boolean;
 }
 
