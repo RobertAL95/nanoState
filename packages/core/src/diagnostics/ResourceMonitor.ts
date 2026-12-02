@@ -1,4 +1,4 @@
-import type { ResourceOptions } from '../contracts/index.js';
+import type { ResourceOptions, Trace } from '../contracts/index.js';
 
 interface ResourceConfig {
   recommendedIterations: number;
@@ -6,13 +6,6 @@ interface ResourceConfig {
   continuousExecutionMs: number;
   historyLimit: number;
   warnings: boolean;
-}
-
-interface Trace {
-  chainId: string;
-  durationMs: number;
-  active: number;
-  pending: number;
 }
 
 export class ResourceMonitor {
@@ -86,7 +79,7 @@ export class ResourceMonitor {
     }
   };
 
-  readonly snapshot = () => {
+  readonly snapshot = (): readonly Trace[] => {
     if (this.#history.length < this.#config.historyLimit) {
       return Object.freeze([...this.#history]);
     }
