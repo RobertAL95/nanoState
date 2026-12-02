@@ -1,6 +1,6 @@
 import type {
   ExecutionResult, SetOptions, ResourceOptions, StatePort,
-  PropagationPlan, SetState
+  PropagationPlan, SetState, Trace
 } from '../contracts/index.js';
 import { ExecutionChain } from '../execution/ExecutionChain.js';
 import { EffectContext } from '../execution/EffectContext.js';
@@ -310,5 +310,5 @@ export class Dispatcher {
     return registered.apply(value as never, options);
   };
 
-  readonly diagnostics = () => this.#monitor.snapshot();
+  readonly diagnostics = (): readonly Trace[] => this.#monitor.snapshot();
 }
