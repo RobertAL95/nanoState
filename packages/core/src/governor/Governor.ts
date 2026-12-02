@@ -1,4 +1,4 @@
-import type { GovernorDefinition, StateFactory } from '../contracts/index.js';
+import type { GovernorDefinition, StateFactory, ResourceOptions } from '../contracts/index.js';
 import { State } from '../state/State.js';
 import { Dispatcher } from '../dispatcher/Dispatcher.js';
 
@@ -10,20 +10,22 @@ interface StateLifecycle {
 export class Governor<S extends object> {
   readonly #name: string;
   readonly #definition: GovernorDefinition<S>;
+  readonly #resources: ResourceOptions;
 
-  constructor(name: string, definition: GovernorDefinition<S>) {
+  constructor(name: string, definition: GovernorDefinition<S>, resources: ResourceOptions = {}) {
     if (!name.trim()) {
       throw new Error('Governor name required');
     }
 
     this.#name = name;
     this.#definition = definition;
+    this.#resources = Object.freeze({...resources});
     Object.freeze(this);
   }
 
   // Cada instancia tiene sus propios estados y dispatcher.
   readonly instantiate = () => {
-    const dispatcher = new Dispatcher();
+    const dispatcher = new Dispatcher(this.#name, this.#resources);
     const registeredNames = new Set<string>();
     const registeredStates: StateLifecycle[] = [];
     let registrationOpen = true;
@@ -59,7 +61,8 @@ export class Governor<S extends object> {
       return Object.freeze({
         name: this.#name,
         states: Object.freeze(states),
-        dispose
+        dispose,
+        diagnostics: dispatcher.diagnostics
       });
     } catch (error) {
       registrationOpen = false;
