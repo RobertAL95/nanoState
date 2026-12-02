@@ -30,10 +30,14 @@ export class ExecutionChain {
 
   readonly record = (index: number) => {
     this.#executedCount += 1;
-    if (this.#executed.length < this.#historyLimit) this.#executed.push(index);
+    if (this.#executed.length < this.#historyLimit) {
+      this.#executed.push(index);
+    }
   };
 
-  readonly completeIteration = () => { this.#completedIterations += 1; };
+  readonly completeIteration = () => {
+    this.#completedIterations += 1;
+  };
 
   readonly result = (status: ChainStatus, error?: unknown): ExecutionResult => {
     // Devolver una copia para proteger el registro interno.
