@@ -1,4 +1,4 @@
-import type { GovernorDefinition, StateFactory, ResourceOptions } from '../contracts/index.js';
+import type { GovernorDefinition, StateFactory, ResourceOptions, GovernorInstance } from '../contracts/index.js';
 import { State } from '../state/State.js';
 import { Dispatcher } from '../dispatcher/Dispatcher.js';
 
@@ -24,7 +24,7 @@ export class Governor<S extends object> {
   }
 
   // Cada instancia tiene sus propios estados y dispatcher.
-  readonly instantiate = () => {
+  readonly instantiate = (): GovernorInstance<S> => {
     const dispatcher = new Dispatcher(this.#name, this.#resources);
     const registeredNames = new Set<string>();
     const registeredStates: StateLifecycle[] = [];
