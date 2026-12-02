@@ -159,3 +159,99 @@ test('states without signals accept explicit silent or all only', async () => {
   assert.equal((await count.set(1, { silent: true })).status, 'silent');
   assert.deepEqual((await count.set(2, { all: true })).executed, []);
 });
+
+test('repeat restarts at zero and continuation runs after final round', async () => {
+  const calls = [];
+  const other = govern('Other', ({state}) => ({done: state('done', false)})).instantiate();
+  const instance = govern('Repeat', ({state}) => {
+    const count = state('count', 0);
+    count.signal(0, 'first', context => {
+      calls.push([context.iteration, context.index, context.isLastIteration]);
+    });
+    count.signal(1, 'second', context => {
+      calls.push([context.iteration, context.index, context.isLastIteration]);
+    });
+    return {count};
+  }).instantiate();
+  const result = await instance.states.count.set(1, {
+    all: true, repeat: 3, blocking: true, yieldEvery: 1,
+    onComplete: async () => { await other.states.done.set(true, {silent: true}); }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.completedIterations, 3);
+  assert.deepEqual(calls, [[1,0,false],[1,1,false],[2,0,false],[2,1,false],[3,0,true],[3,1,true]]);
+  assert.equal(other.states.done.getSnapshot(), true);
+});
+
+test('exclusive rounds queue external writes but permit explicit context transitions', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const instance = govern('Blocking', ({state}) => {
+    const source = state('source', 0);
+    const target = state('target', 0);
+    const external = state('external', 0);
+    source.signal(0, 'update', async context => {
+      if (context.iteration === 1) await gate;
+      await context.set(target, context.iteration, {silent: true});
+    });
+    return {source, target, external};
+  }).instantiate();
+  const {source, target, external} = instance.states;
+  const first = source.set(1, {all: true, repeat: 3, blocking: true});
+  const waiting = external.set(1, {silent: true});
+  assert.equal(external.getSnapshot(), 0);
+  release();
+  assert.equal((await first).completedIterations, 3);
+  await waiting;
+  assert.equal(target.getSnapshot(), 3);
+  assert.equal(external.getSnapshot(), 1);
+});
+
+test('failure stops repetitions and skips continuation', async () => {
+  let continued = false;
+  const instance = govern('Failure', ({state}) => {
+    const count = state('count', 0);
+    count.signal(0, 'fail', context => {
+      if (context.iteration === 2) throw new Error('stop');
+    });
+    return {count};
+  }).instantiate();
+  const result = await instance.states.count.set(1, {
+    all: true, repeat: 5, blocking: true, onComplete: () => { continued = true; }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.completedIterations, 1);
+  assert.equal(continued, false);
+});
+
+test('diagnostics and execution history have bounded storage', async () => {
+  const instance = govern('Resources', ({state}) => {
+    const count = state('count', 0);
+    count.signal(0, 'effect', () => {});
+    return {count};
+  }, {historyLimit: 2, warnings: false}).instantiate();
+  const count = instance.states.count;
+  const result = await count.set(1, {all: true, repeat: 5});
+  assert.equal(result.executedCount, 5);
+  assert.equal(result.executed.length, 2);
+  assert.equal(result.historyTruncated, true);
+  await count.set(2, {all: true});
+  await count.set(3, {all: true});
+  assert.equal(instance.diagnostics().length, 2);
+  assert.deepEqual(instance.diagnostics().map(trace => trace.chainId), ['2','3']);
+  await assert.rejects(count.set(4, {all: true, repeat: 0}));
+  assert.equal(count.getSnapshot(), 3);
+});
+
+test('recursive context transitions are rejected', async () => {
+  const instance = govern('Cycle', ({state}) => {
+    const a = state('a', 0);
+    a.signal(0, 'cycle', async context => {
+      await context.set(a, 2, {all: true});
+    });
+    return {a};
+  }).instantiate();
+  const result = await instance.states.a.set(1, {all: true, blocking: true});
+  assert.equal(result.status, 'failed');
+  assert.match(result.error.message, /Circular/);
+});
