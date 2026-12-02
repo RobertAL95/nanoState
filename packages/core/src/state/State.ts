@@ -28,7 +28,7 @@ export class State<T> {
       signal: this.registerSignal
     });
 
-    this.#dispatcher.register(this.port, this.#setInternal);
+    this.#dispatcher.register(this, this.port, this.#setInternal);
     Object.freeze(this);
   }
 
