@@ -28,6 +28,7 @@ export class State<T> {
       signal: this.registerSignal
     });
 
+    this.#dispatcher.register(this.port, this.#setInternal);
     Object.freeze(this);
   }
 
@@ -76,8 +77,23 @@ export class State<T> {
     }
 
     // Validar antes de modificar el valor.
-    const limit = this.#dispatcher.validate(options, this.#signals.length);
-    const silent = options.silent === true;
+    const plan = this.#dispatcher.validate(options, this.#signals.length);
+    const result = await this.#dispatcher.schedule(plan.blocking, () => this.#apply(value, plan));
+    if (result.status === 'completed' && plan.onComplete) {
+      try { await plan.onComplete(); }
+      catch (error) { return Object.freeze({...result, status: 'failed', error}); }
+    }
+    return result;
+  };
+
+  #setInternal = async (value: T, options: SetOptions): Promise<ExecutionResult> => {
+    const plan = this.#dispatcher.validate(options, this.#signals.length);
+    if (plan.blocking || plan.onComplete) throw new Error('Nested blocking or continuation is not supported');
+    return this.#apply(value, plan);
+  };
+
+  #apply = async (value: T, plan: ReturnType<Dispatcher['validate']>): Promise<ExecutionResult> => {
+    if (this.#disposed) throw new Error('State unavailable');
 
     if (Object.is(value, this.#value)) {
       return Object.freeze({
@@ -92,7 +108,7 @@ export class State<T> {
     this.#value = value;
     this.#version += 1;
 
-    const chain = this.#dispatcher.begin(this, this.#version, limit);
+    const chain = this.#dispatcher.begin(this, this.#version, plan.limit);
 
     // Avisar a los suscriptores antes de ejecutar las señales.
     for (const listener of [...this.#listeners]) {
@@ -113,7 +129,7 @@ export class State<T> {
       previous,
       value,
       this.#signals,
-      silent
+      plan
     );
   };
 }
