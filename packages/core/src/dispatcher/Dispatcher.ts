@@ -12,25 +12,36 @@ export class Dispatcher {
   }
 
   readonly validate = (options: SetOptions, count: number) => {
-    if (options.silent !== undefined && typeof options.silent !== 'boolean') {
-      throw new TypeError('Invalid silent');
+    // También validamos llamadas desde JavaScript, donde no existe el tipado.
+    if (!options || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('Explicit propagation required: silent, until or all');
     }
 
-    const limit = options.until;
+    const keys = Reflect.ownKeys(options);
 
-    if (limit !== undefined) {
-      if (!Number.isInteger(limit) || limit < 0 || limit >= count) {
-        throw new RangeError('Invalid until');
-      }
+    if (keys.length !== 1) {
+      throw new TypeError('Choose exactly one propagation mode');
+    }
 
-      if (options.silent === true) {
+    if (keys[0] === 'silent' && options.silent === true) {
+      return -1;
+    }
+
+    if (keys[0] === 'all' && options.all === true) {
+      return count - 1;
+    }
+
+    if (keys[0] === 'until') {
+      const limit = options.until;
+
+      if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit >= count) {
         throw new RangeError('Invalid until');
       }
 
       return limit;
     }
 
-    return count - 1;
+    throw new TypeError('Invalid propagation mode');
   };
 
   readonly begin = (state: object, version: number, limit: number) => {
