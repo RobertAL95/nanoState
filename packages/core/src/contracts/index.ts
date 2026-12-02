@@ -18,10 +18,48 @@ export interface ResourceOptions {
   readonly warnings?: boolean;
 }
 
-export type SetOptions =
-  | ({ readonly until: number; readonly silent?: never; readonly all?: never } & IterationOptions)
-  | { readonly silent: true; readonly until?: never; readonly all?: never }
-  | ({ readonly all: true; readonly until?: never; readonly silent?: never } & IterationOptions);
+// Cada modalidad excluye las otras dos.
+// "never" significa que esa propiedad no se puede utilizar aquí.
+interface UntilOptions extends IterationOptions {
+  readonly until: number;
+  readonly silent?: never;
+  readonly all?: never;
+}
+
+interface AllOptions extends IterationOptions {
+  readonly all: true;
+  readonly silent?: never;
+  readonly until?: never;
+}
+
+interface SilentOptions {
+  readonly silent: true;
+  readonly until?: never;
+  readonly all?: never;
+  readonly repeat?: never;
+  readonly blocking?: never;
+  readonly yieldEvery?: never;
+  readonly onComplete?: never;
+}
+
+export type SetOptions = UntilOptions | AllOptions | SilentOptions;
+
+// Plan interno: las opciones ya fueron verificadas por el dispatcher.
+export interface PropagationPlan {
+  limit: number;
+  repeat: number;
+  blocking: boolean;
+  silent: boolean;
+  yieldEvery: number;
+  onComplete?: () => void | Promise<void>;
+}
+
+// V permite actualizar un estado de cualquier tipo sin perder su tipado.
+export type SetState = <V>(
+  state: StatePort<V>,
+  value: V,
+  options: SetOptions
+) => Promise<ExecutionResult>;
 
 export type ChainStatus =
   | 'completed'
@@ -50,7 +88,7 @@ export interface EffectContext<T> {
   readonly iteration: number;
   readonly totalIterations: number;
   readonly isLastIteration: boolean;
-  readonly set: <V>(state: StatePort<V>, value: V, options: SetOptions) => Promise<ExecutionResult>;
+  readonly set: SetState;
   readonly isCurrent: () => boolean;
 }
 
