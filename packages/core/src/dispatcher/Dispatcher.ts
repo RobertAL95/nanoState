@@ -151,14 +151,15 @@ export class Dispatcher {
     return result;
   };
 
-  readonly #internal = new WeakMap<object, (value: never, options: SetOptions) => Promise<ExecutionResult>>();
-  readonly register = <T>(port: StatePort<T>, apply: (value: T, options: SetOptions) => Promise<ExecutionResult>) => {
-    this.#internal.set(port, apply);
+  readonly #internal = new WeakMap<object, { key: object; apply: (value: never, options: SetOptions) => Promise<ExecutionResult> }>();
+  readonly register = <T>(key: object, port: StatePort<T>, apply: (value: T, options: SetOptions) => Promise<ExecutionResult>) => {
+    this.#internal.set(port, { key, apply });
   };
   readonly internalApply = <T>(port: StatePort<T>, value: T, options: SetOptions) => {
     const apply = this.#internal.get(port);
     if (!apply) throw new Error('Unknown state');
-    return apply(value as never, options);
+    if (this.#active.has(apply.key)) throw new Error('Circular or concurrent internal transition; use repeat for iterations');
+    return apply.apply(value as never, options);
   };
   readonly diagnostics = () => this.#monitor.snapshot();
 }
