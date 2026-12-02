@@ -70,13 +70,14 @@ export class State<T> {
     this.#listeners.clear();
   };
 
-  readonly set = async (value: T, options: SetOptions = {}): Promise<ExecutionResult> => {
+  readonly set = async (value: T, options: SetOptions): Promise<ExecutionResult> => {
     if (!this.#sealed || this.#disposed) {
       throw new Error('State unavailable');
     }
 
     // Validar antes de modificar el valor.
     const limit = this.#dispatcher.validate(options, this.#signals.length);
+    const silent = options.silent === true;
 
     if (Object.is(value, this.#value)) {
       return Object.freeze({
@@ -112,7 +113,7 @@ export class State<T> {
       previous,
       value,
       this.#signals,
-      options.silent === true
+      silent
     );
   };
 }
