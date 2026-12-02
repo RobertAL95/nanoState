@@ -10,6 +10,21 @@ export interface IterationOptions {
   readonly onComplete?: () => void | Promise<void>;
 }
 
+// Datos de diagnóstico que puede consultar el consumidor de nanoState.
+export interface Trace {
+  readonly chainId: string;
+  readonly durationMs: number;
+  readonly active: number;
+  readonly pending: number;
+}
+
+export interface GovernorInstance<S extends object> {
+  readonly name: string;
+  readonly states: Readonly<S>;
+  readonly dispose: () => void;
+  readonly diagnostics: () => readonly Trace[];
+}
+
 export interface ResourceOptions {
   readonly recommendedIterations?: number;
   readonly recommendedSignals?: number;
