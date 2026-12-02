@@ -1,4 +1,4 @@
-import type { StatePort, Listener, SetOptions, Effect, ExecutionResult } from '../contracts/index.js';
+import type { StatePort, Listener, SetOptions, Effect, ExecutionResult, PropagationPlan } from '../contracts/index.js';
 import { Signal } from '../signal/Signal.js';
 import type { Dispatcher } from '../dispatcher/Dispatcher.js';
 
@@ -78,22 +78,30 @@ export class State<T> {
 
     // Validar antes de modificar el valor.
     const plan = this.#dispatcher.validate(options, this.#signals.length);
-    const result = await this.#dispatcher.schedule(plan.blocking, () => this.#apply(value, plan));
+    const execute = () => this.#apply(value, plan);
+    const result = await this.#dispatcher.schedule(plan.blocking, execute);
     if (result.status === 'completed' && plan.onComplete) {
-      try { await plan.onComplete(); }
-      catch (error) { return Object.freeze({...result, status: 'failed', error}); }
+      try {
+        await plan.onComplete();
+      } catch (error) {
+        return Object.freeze({ ...result, status: 'failed', error });
+      }
     }
     return result;
   };
 
   #setInternal = async (value: T, options: SetOptions): Promise<ExecutionResult> => {
     const plan = this.#dispatcher.validate(options, this.#signals.length);
-    if (plan.blocking || plan.onComplete) throw new Error('Nested blocking or continuation is not supported');
+    if (plan.blocking || plan.onComplete) {
+      throw new Error('Nested blocking or continuation is not supported');
+    }
     return this.#apply(value, plan);
   };
 
-  #apply = async (value: T, plan: ReturnType<Dispatcher['validate']>): Promise<ExecutionResult> => {
-    if (this.#disposed) throw new Error('State unavailable');
+  #apply = async (value: T, plan: PropagationPlan): Promise<ExecutionResult> => {
+    if (!this.#sealed || this.#disposed) {
+      throw new Error('State unavailable');
+    }
 
     if (Object.is(value, this.#value)) {
       return Object.freeze({
