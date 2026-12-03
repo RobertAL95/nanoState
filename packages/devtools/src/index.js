@@ -20,15 +20,15 @@ details { margin:12px 0; } summary { cursor:pointer; font-weight:bold; }
 </style>
 </head>
 <body>
-<header><h1>nanoState / Inspector</h1><small>Arquitectura estática · relaciones posibles, no ejecuciones reales</small><p id="status" role="status"></p></header>
+<header><h1>nanoState / Inspector</h1><small>Arquitectura estática · relaciones posibles, no ejecuciones reales</small><p id="status" role="status">Cargando manifiesto…</p></header>
 <main><aside id="tree"></aside><section id="detail"><p>Selecciona un estado.</p></section></main>
-<script src="/inspector.js" defer></script>
+<script type="module" src="/inspector.js"></script>
 </body></html>`;
 
 export const inspectorScript = () => `
 const tree = document.getElementById('tree');
 const detail = document.getElementById('detail');
-const status = document.getElementById('status');
+const statusElement = document.getElementById('status');
 let selected = null;
 let previous = '';
 
@@ -40,25 +40,25 @@ const element = (tag, text, parent, className) => {
   return node;
 };
 
-const location = item => item.location.file + ':' + item.location.line + ':' + item.location.column;
+const formatLocation = item => item.location.file + ':' + item.location.line + ':' + item.location.column;
 const showTransition = (transition, parent) => {
   const p = transition.propagation;
   element('p', '→ ' + transition.target + ' · ' + transition.phase, parent);
   element('small', p.mode + ' | until: ' + (p.until ?? '—') + ' | repeat: ' + (p.repeat ?? '?') + ' | blocking: ' + (p.blocking ?? '?') + ' | yieldEvery: ' + (p.yieldEvery ?? '?'), parent);
   if (p.resolution === 'dynamic' || !transition.targetStateId) element('p', 'Resolución estática incompleta', parent, 'dynamic');
-  element('p', location(transition), parent, 'muted');
+  element('p', formatLocation(transition), parent, 'muted');
 };
 
 const showState = (governor, state) => {
   selected = state.id;
   detail.replaceChildren();
   element('h2', governor.name + ' / ' + state.name, detail);
-  element('p', state.kind + ' · ' + location(state), detail, 'muted');
+  element('p', state.kind + ' · ' + formatLocation(state), detail, 'muted');
   if (!state.signals.length) element('p', 'Sin señales identificadas.', detail);
   for (const signal of state.signals) {
     const card = element('article', '', detail);
     element('h3', '[' + (signal.index ?? '?') + '] ' + signal.name, card);
-    element('small', location(signal), card);
+    element('small', formatLocation(signal), card);
     for (const transition of signal.transitions) showTransition(transition, card);
     if (signal.resolution === 'dynamic') element('p', 'Declaración dinámica', card, 'dynamic');
   }
@@ -72,7 +72,7 @@ const render = manifest => {
     const group = element('details', '', tree);
     group.open = true;
     element('summary', governor.name, group);
-    element('small', location(governor), group);
+    element('small', formatLocation(governor), group);
     for (const state of governor.states) {
       const button = element('button', state.name + ' · ' + state.kind, group, 'state');
       button.addEventListener('click', () => showState(governor, state));
@@ -88,8 +88,12 @@ const render = manifest => {
   });
   const diagnostics = element('details', '', tree);
   element('summary', 'Diagnósticos (' + manifest.diagnostics.length + ')', diagnostics);
-  for (const warning of manifest.diagnostics) element('p', warning.code + ' · ' + warning.message + ' · ' + location(warning), diagnostics, 'dynamic');
+  for (const warning of manifest.diagnostics) element('p', warning.code + ' · ' + warning.message + ' · ' + formatLocation(warning), diagnostics, 'dynamic');
   if (current) showState(current.governor, current.state);
+  else if (!selected && manifest.governors.some(governor => governor.states.length)) {
+    const governor = manifest.governors.find(governor => governor.states.length);
+    showState(governor, governor.states[0]);
+  }
   else if (selected) {
     selected = null;
     detail.replaceChildren();
@@ -106,9 +110,10 @@ const refresh = async () => {
       render(JSON.parse(text));
       previous = text;
     }
-    status.textContent = 'Actualizado · ' + new Date().toLocaleTimeString();
-  } catch {
-    status.textContent = 'No se pudo actualizar el manifiesto.';
+    statusElement.textContent = 'Actualizado · ' + new Date().toLocaleTimeString();
+  } catch (error) {
+    console.error('nanoState Inspector:', error);
+    statusElement.textContent = 'No se pudo actualizar el manifiesto: ' + error.message;
   } finally {
     setTimeout(refresh, 2000);
   }
