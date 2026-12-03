@@ -14,6 +14,11 @@ interface RegisteredState {
   apply: (value: never, options: SetOptions) => Promise<ExecutionResult>;
 }
 
+interface PendingTask {
+  start: () => void;
+  reject: (error: Error) => void;
+}
+
 export class Dispatcher {
   readonly #active = new Map<object, ExecutionChain>();
   readonly #internal = new WeakMap<object, RegisteredState>();
@@ -21,7 +26,8 @@ export class Dispatcher {
   #sequence = 0;
   #running = 0;
   #exclusive = false;
-  readonly #queue: (() => void)[] = [];
+  readonly #queue: PendingTask[] = [];
+  #disposed = false;
 
   constructor(name: string, resources: ResourceOptions = {}) {
     this.#monitor = new ResourceMonitor(name, resources);
@@ -92,6 +98,8 @@ export class Dispatcher {
       throw new TypeError('Invalid onComplete');
     }
 
+    this.#monitor.validateLimits(repeat, limit + 1);
+
     const plan: PropagationPlan = {
       limit,
       repeat,
@@ -113,6 +121,11 @@ export class Dispatcher {
     task: () => Promise<ExecutionResult>
   ): Promise<ExecutionResult> => {
     return new Promise((resolve, reject) => {
+      if (this.#disposed) {
+        reject(new Error('Governor disposed'));
+        return;
+      }
+
       const start = async () => {
         this.#running += 1;
         if (blocking) {
@@ -139,7 +152,11 @@ export class Dispatcher {
         (blocking && this.#running > 0);
 
       if (mustWait) {
-        this.#queue.push(start);
+        if (!this.#monitor.canQueue(this.#queue.length)) {
+          reject(new RangeError('Pending operation limit exceeded'));
+          return;
+        }
+        this.#queue.push({ start, reject });
       } else {
         void start();
       }
@@ -147,13 +164,13 @@ export class Dispatcher {
   };
 
   readonly #startNext = () => {
-    if (this.#running !== 0 || this.#exclusive) {
+    if (this.#disposed || this.#running !== 0 || this.#exclusive) {
       return;
     }
 
     const next = this.#queue.shift();
     if (next) {
-      next();
+      next.start();
     }
   };
 
@@ -273,12 +290,15 @@ export class Dispatcher {
       if (this.#active.get(state) === chain) {
         this.#active.delete(state);
       }
-      this.#monitor.record(
-        chain.id(),
-        performance.now() - started,
-        this.#active.size,
-        this.#queue.length
-      );
+      chain.release();
+      if (!this.#disposed) {
+        this.#monitor.record(
+          chain.id(),
+          performance.now() - started,
+          this.#active.size,
+          this.#queue.length
+        );
+      }
     }
   };
 
@@ -295,6 +315,30 @@ export class Dispatcher {
     apply: (value: T, options: SetOptions) => Promise<ExecutionResult>
   ) => {
     this.#internal.set(port, { key, apply });
+  };
+
+  readonly unregister = <T>(port: StatePort<T>) => {
+    this.#internal.delete(port);
+  };
+
+  readonly dispose = () => {
+    if (this.#disposed) {
+      return;
+    }
+    this.#disposed = true;
+
+    // Rechazar las operaciones pendientes antes de cancelar las activas.
+    for (const task of this.#queue) {
+      task.reject(new Error('Governor disposed'));
+    }
+    this.#queue.length = 0;
+
+    const chains = [...this.#active.values()];
+    this.#active.clear();
+    for (const chain of chains) {
+      chain.cancel();
+    }
+    this.#monitor.clear();
   };
 
   readonly #applyInternal = <T>(port: StatePort<T>, value: T, options: SetOptions) => {
