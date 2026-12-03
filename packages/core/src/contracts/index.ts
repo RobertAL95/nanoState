@@ -29,7 +29,11 @@ export interface ResourceOptions {
   readonly recommendedIterations?: number;
   readonly recommendedSignals?: number;
   readonly continuousExecutionMs?: number;
+  readonly retainHistory?: boolean;
   readonly historyLimit?: number;
+  readonly maxIterations?: number;
+  readonly maxSignals?: number;
+  readonly maxPending?: number;
   readonly warnings?: boolean;
 }
 
