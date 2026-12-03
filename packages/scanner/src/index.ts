@@ -12,7 +12,9 @@ export interface SourceInput {
 
 const classify = (node: ts.Node): StateKind => {
   for (const tag of ts.getJSDocTags(node)) {
-    if (tag.tagName.text !== 'nanoState') continue;
+    if (tag.tagName.text !== 'nanoState') {
+      continue;
+    }
     const kind = tag.comment;
     if (kind === 'transaction' || kind === 'common' || kind === 'consequence') return kind;
   }
@@ -30,6 +32,7 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
     const stateBindings = new Map<ts.Node, StateManifest>();
     const signalCalls = new Set<ts.Node>();
     const effectCalls = new Set<ts.Node>();
+    const contextSymbols = new Set<ts.Symbol>();
 
     const warn = (node: ts.Node, code: string, message: string) => {
       manifest.diagnostics.push({ code, message, location: locationOf(node, file) });
@@ -70,13 +73,19 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
         const receiver = node.expression.expression;
         let target = receiver;
         let options = node.arguments[1];
-        // context.set(target, value, options) tiene tres argumentos.
-        if (node.arguments.length === 3) {
-          target = node.arguments[0]!;
+        const receiverSymbol = symbolOf(receiver);
+        const isContext = !!receiverSymbol && contextSymbols.has(receiverSymbol);
+        const directState = lookupState(receiver);
+        // No confundir Map.set u otras APIs con una transición de nanoState.
+        if (isContext) {
+          const argument = node.arguments[0];
+          if (!argument) return;
+          target = argument;
           options = node.arguments[2];
+        } else if (!directState) {
+          return;
         }
         const resolved = lookupState(target);
-        if (!resolved && phase === 'external' && node.arguments.length !== 3) return;
         const transition: TransitionManifest = {
           id: idOf(node, file, 'transition'),
           sourceStateId: state?.id ?? null,
@@ -166,8 +175,16 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
           resolution: index !== null && signalName !== null && inlineFunction(effect) ? 'resolved' : 'dynamic'
         };
         state.signals.push(signal);
-        if (inlineFunction(effect)) scanTransitions(effect.body, state, signal, 'effect');
-        else warn(call, 'DYNAMIC_EFFECT', 'Effect is not inline');
+        if (inlineFunction(effect)) {
+          const parameter = effect.parameters[0];
+          if (parameter) {
+            const symbol = symbolOf(parameter.name);
+            if (symbol) contextSymbols.add(symbol);
+          }
+          scanTransitions(effect.body, state, signal, 'effect');
+        } else {
+          warn(call, 'DYNAMIC_EFFECT', 'Effect is not inline');
+        }
         if (index === null) warn(call, 'DYNAMIC_INDEX', 'Signal index is not literal');
       });
     });
