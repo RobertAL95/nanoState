@@ -229,7 +229,7 @@ test('diagnostics and execution history have bounded storage', async () => {
     const count = state('count', 0);
     count.signal(0, 'effect', () => {});
     return {count};
-  }, {historyLimit: 2, warnings: false}).instantiate();
+  }, {retainHistory: true, historyLimit: 2, warnings: false}).instantiate();
   const count = instance.states.count;
   const result = await count.set(1, {all: true, repeat: 5});
   assert.equal(result.executedCount, 5);
@@ -254,4 +254,73 @@ test('recursive context transitions are rejected', async () => {
   const result = await instance.states.a.set(1, {all: true, blocking: true});
   assert.equal(result.status, 'failed');
   assert.match(result.error.message, /Circular/);
+});
+
+test('history is opt-in and disposal clears retained history', async () => {
+  const definition = ({ state }) => ({ count: state('count', 0) });
+  const normal = govern('Normal', definition).instantiate();
+  await normal.states.count.set(1, {silent: true});
+  assert.deepEqual(normal.diagnostics(), []);
+
+  const retained = govern('Retained', definition, {retainHistory: true}).instantiate();
+  await retained.states.count.set(1, {silent: true});
+  assert.equal(retained.diagnostics().length, 1);
+  retained.dispose();
+  retained.dispose();
+  assert.deepEqual(retained.diagnostics(), []);
+  assert.throws(() => retained.states.count.getSnapshot(), /disposed/);
+  assert.throws(() => retained.states.count.getServerSnapshot(), /disposed/);
+});
+
+test('declared hard limits reject before mutation', async () => {
+  const instance = govern('Limits', ({state}) => {
+    const count = state('count', 0);
+    count.signal(0, 'first', () => {});
+    count.signal(1, 'second', () => {});
+    return {count};
+  }, {maxIterations: 3, maxSignals: 4}).instantiate();
+  const count = instance.states.count;
+  await assert.rejects(count.set(1, {all: true, repeat: 4}), /Iteration limit/);
+  await assert.rejects(count.set(1, {all: true, repeat: 3}), /Signal limit/);
+  assert.equal(count.getSnapshot(), 0);
+  assert.equal((await count.set(1, {all: true, repeat: 2})).executedCount, 4);
+});
+
+test('dispose rejects queued writes and cancels active chains', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const instance = govern('Dispose', ({state}) => {
+    const count = state('count', 0);
+    count.signal(0, 'wait', async () => { await gate; });
+    return {count};
+  }, {retainHistory: true, maxPending: 1}).instantiate();
+  const count = instance.states.count;
+  const active = count.set(1, {all: true, blocking: true});
+  const queued = count.set(2, {silent: true});
+  const queuedRejected = assert.rejects(queued, /Governor disposed/);
+  await assert.rejects(count.set(3, {silent: true}), /Pending operation limit/);
+  instance.dispose();
+  await queuedRejected;
+  release();
+  assert.equal((await active).status, 'cancelled');
+  assert.deepEqual(instance.diagnostics(), []);
+});
+
+test('recommended limits warn without interrupting execution', async () => {
+  const messages = [];
+  const originalWarn = console.warn;
+  console.warn = message => { messages.push(message); };
+  try {
+    const instance = govern('Warning', ({state}) => {
+      const count = state('count', 0);
+      count.signal(0, 'effect', () => {});
+      return {count};
+    }, {recommendedIterations: 1}).instantiate();
+    const result = await instance.states.count.set(1, {all: true, repeat: 2});
+    assert.equal(result.status, 'completed');
+    assert.ok(messages.some(message => message.includes('memory use')));
+    assert.deepEqual(instance.diagnostics(), []);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
