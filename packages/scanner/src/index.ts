@@ -1,0 +1,200 @@
+import ts from 'typescript';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import type { Manifest, GovernorManifest, StateManifest, SignalManifest, StateKind, TransitionManifest } from '@nanostate/protocol';
+import { walk, locationOf, idOf, stringValue, numberValue, inlineFunction } from './source.js';
+import { readPropagation } from './propagation.js';
+
+export interface SourceInput {
+  file: string;
+  text: string;
+}
+
+const classify = (node: ts.Node): StateKind => {
+  for (const tag of ts.getJSDocTags(node)) {
+    if (tag.tagName.text !== 'nanoState') continue;
+    const kind = tag.comment;
+    if (kind === 'transaction' || kind === 'common' || kind === 'consequence') return kind;
+  }
+  return 'unclassified';
+};
+
+export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
+  const manifest: Manifest = { version: 1, governors: [], externalTransitions: [], diagnostics: [] };
+
+  for (const input of inputs) {
+    const file = input.file.replaceAll('\\', '/');
+    const source = ts.createSourceFile(file, input.text, ts.ScriptTarget.Latest, true);
+    const governNames = new Set<string>();
+    const governorCalls = new Set<ts.Node>();
+    const stateBindings = new Map<ts.Node, StateManifest>();
+    const signalCalls = new Set<ts.Node>();
+    const effectCalls = new Set<ts.Node>();
+
+    const warn = (node: ts.Node, code: string, message: string) => {
+      manifest.diagnostics.push({ code, message, location: locationOf(node, file) });
+    };
+
+    // Solo reconocer importaciones explícitas del paquete.
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement) || stringValue(statement.moduleSpecifier) !== '@nanostate/core') continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const item of bindings.elements) {
+        if ((item.propertyName ?? item.name).text === 'govern') governNames.add(item.name.text);
+      }
+    }
+
+    // Resolver identificadores mediante el compilador, no por coincidencia de texto.
+    const compilerOptions: ts.CompilerOptions = { noLib: true, noResolve: true, allowJs: true, target: ts.ScriptTarget.Latest };
+    const host = ts.createCompilerHost(compilerOptions);
+    host.getSourceFile = name => name === file ? source : undefined;
+    host.fileExists = name => name === file;
+    host.readFile = name => name === file ? input.text : undefined;
+    const program = ts.createProgram([file], compilerOptions, host);
+    const checker = program.getTypeChecker();
+    const symbolOf = (node: ts.Node) => checker.getSymbolAtLocation(node);
+    const lookupState = (node: ts.Node): StateManifest | undefined => {
+      const symbol = symbolOf(node);
+      for (const declaration of symbol?.declarations ?? []) {
+        const state = stateBindings.get(declaration);
+        if (state) return state;
+      }
+      return undefined;
+    };
+
+    const scanTransitions = (root: ts.Node, state: StateManifest | null, signal: SignalManifest | null, phase: TransitionManifest['phase']) => {
+      walk(root, node => {
+        if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+        if (node.expression.name.text !== 'set' || effectCalls.has(node)) return;
+        const receiver = node.expression.expression;
+        let target = receiver;
+        let options = node.arguments[1];
+        // context.set(target, value, options) tiene tres argumentos.
+        if (node.arguments.length === 3) {
+          target = node.arguments[0]!;
+          options = node.arguments[2];
+        }
+        const resolved = lookupState(target);
+        if (!resolved && phase === 'external' && node.arguments.length !== 3) return;
+        const transition: TransitionManifest = {
+          id: idOf(node, file, 'transition'),
+          sourceStateId: state?.id ?? null,
+          sourceSignalId: signal?.id ?? null,
+          targetStateId: resolved?.id ?? null,
+          target: resolved?.name ?? '<dynamic>',
+          phase,
+          propagation: readPropagation(options),
+          location: locationOf(node, file)
+        };
+        if (!resolved) warn(node, 'DYNAMIC_TARGET', 'Target cannot be resolved statically');
+        if (transition.propagation.resolution === 'dynamic') warn(node, 'DYNAMIC_PROPAGATION', 'Propagation options cannot be resolved statically');
+        if (signal) signal.transitions.push(transition);
+        else manifest.externalTransitions.push(transition);
+        effectCalls.add(node);
+
+        if (options && ts.isObjectLiteralExpression(options)) {
+          for (const property of options.properties) {
+            if (ts.isPropertyAssignment(property) && property.name.getText(source) === 'onComplete' && inlineFunction(property.initializer)) {
+              scanTransitions(property.initializer.body, state, signal, 'continuation');
+            }
+          }
+        }
+      });
+    };
+
+    walk(source, node => {
+      if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || !governNames.has(node.expression.text)) return;
+      const symbol = symbolOf(node.expression);
+      if (!symbol?.declarations?.some(declaration => ts.isImportSpecifier(declaration))) return;
+      if (governorCalls.has(node)) return;
+      governorCalls.add(node);
+      const name = stringValue(node.arguments[0]);
+      const definition = node.arguments[1];
+      const governor: GovernorManifest = {
+        id: idOf(node, file, 'governor'), name: name ?? '<dynamic>',
+        resolution: name && inlineFunction(definition) ? 'resolved' : 'dynamic',
+        location: locationOf(node, file), states: []
+      };
+      manifest.governors.push(governor);
+      if (!inlineFunction(definition)) {
+        warn(node, 'DYNAMIC_GOVERNOR', 'Governor definition is not inline');
+        return;
+      }
+      const parameter = definition.parameters[0];
+      const factories = new Set<ts.Symbol>();
+      if (parameter && ts.isObjectBindingPattern(parameter.name)) {
+        for (const element of parameter.name.elements) {
+          if ((element.propertyName ?? element.name).getText(source) === 'state') {
+            const factory = symbolOf(element.name);
+            if (factory) factories.add(factory);
+          }
+        }
+      }
+      if (factories.size === 0) warn(definition, 'DYNAMIC_FACTORY', 'State factory binding cannot be resolved');
+
+      walk(definition.body, declaration => {
+        if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return;
+        const call = declaration.initializer;
+        if (!call || !ts.isCallExpression(call)) return;
+        const factory = symbolOf(call.expression);
+        if (!factory || !factories.has(factory)) return;
+        const stateName = stringValue(call.arguments[0]);
+        const state: StateManifest = {
+          id: idOf(declaration, file, 'state'), name: stateName ?? '<dynamic>',
+          binding: declaration.name.text, kind: classify(declaration),
+          resolution: stateName === null ? 'dynamic' : 'resolved',
+          location: locationOf(declaration, file), signals: []
+        };
+        stateBindings.set(declaration, state);
+        governor.states.push(state);
+        if (stateName === null) warn(declaration, 'DYNAMIC_STATE', 'State name is not literal');
+      });
+
+      walk(definition.body, call => {
+        if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'signal') return;
+        if (signalCalls.has(call)) return;
+        const state = lookupState(call.expression.expression);
+        if (!state || !governor.states.includes(state)) return;
+        signalCalls.add(call);
+        const index = numberValue(call.arguments[0]);
+        const signalName = stringValue(call.arguments[1]);
+        const effect = call.arguments[2];
+        const signal: SignalManifest = {
+          id: idOf(call, file, 'signal'), index, name: signalName ?? '<dynamic>',
+          location: locationOf(call, file), transitions: [],
+          resolution: index !== null && signalName !== null && inlineFunction(effect) ? 'resolved' : 'dynamic'
+        };
+        state.signals.push(signal);
+        if (inlineFunction(effect)) scanTransitions(effect.body, state, signal, 'effect');
+        else warn(call, 'DYNAMIC_EFFECT', 'Effect is not inline');
+        if (index === null) warn(call, 'DYNAMIC_INDEX', 'Signal index is not literal');
+      });
+    });
+
+    scanTransitions(source, null, null, 'external');
+  }
+  return manifest;
+};
+
+const ignored = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.nanostate']);
+
+export const scanProject = (directory: string): Manifest => {
+  const root = resolve(directory);
+  const inputs: SourceInput[] = [];
+  const visit = (folder: string) => {
+    const entries = readdirSync(folder, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const path = join(folder, entry.name);
+      if (entry.isSymbolicLink() || ignored.has(entry.name) || entry.name.startsWith('.')) continue;
+      if (entry.isDirectory()) {
+        visit(path);
+      } else if (entry.isFile() && /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name)) {
+        inputs.push({ file: relative(root, path), text: readFileSync(path, 'utf8') });
+      }
+    }
+  };
+  visit(root);
+  return scanSources(inputs);
+};
