@@ -71,8 +71,8 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
         if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
         if (node.expression.name.text !== 'set' || effectCalls.has(node)) return;
         const receiver = node.expression.expression;
-        let target = receiver;
-        let options = node.arguments[1];
+        let target: ts.Expression = receiver;
+        let options: ts.Expression | undefined = node.arguments[1];
         const receiverSymbol = symbolOf(receiver);
         const isContext = !!receiverSymbol && contextSymbols.has(receiverSymbol);
         const directState = lookupState(receiver);
