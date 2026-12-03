@@ -45,9 +45,13 @@ export class Governor<S extends object> {
     };
 
     const dispose = () => {
+      registrationOpen = false;
+      dispatcher.dispose();
       for (const state of registeredStates) {
         state.dispose();
       }
+      registeredStates.length = 0;
+      registeredNames.clear();
     };
 
     try {
