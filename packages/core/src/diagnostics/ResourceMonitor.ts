@@ -4,7 +4,11 @@ interface ResourceConfig {
   recommendedIterations: number;
   recommendedSignals: number;
   continuousExecutionMs: number;
+  retainHistory: boolean;
   historyLimit: number;
+  maxIterations: number;
+  maxSignals: number;
+  maxPending: number;
   warnings: boolean;
 }
 
@@ -20,13 +24,20 @@ export class ResourceMonitor {
       recommendedIterations: options.recommendedIterations ?? 10,
       recommendedSignals: options.recommendedSignals ?? 100,
       continuousExecutionMs: options.continuousExecutionMs ?? 16,
+      retainHistory: options.retainHistory ?? false,
       historyLimit: options.historyLimit ?? 100,
+      maxIterations: options.maxIterations ?? Number.MAX_SAFE_INTEGER,
+      maxSignals: options.maxSignals ?? Number.MAX_SAFE_INTEGER,
+      maxPending: options.maxPending ?? 100,
       warnings: options.warnings ?? true
     });
     const limits = [
       this.#config.recommendedIterations,
       this.#config.recommendedSignals,
-      this.#config.historyLimit
+      this.#config.historyLimit,
+      this.#config.maxIterations,
+      this.#config.maxSignals,
+      this.#config.maxPending
     ];
     for (const value of limits) {
       if (!Number.isSafeInteger(value) || value < 1) {
@@ -41,6 +52,20 @@ export class ResourceMonitor {
   }
 
   readonly historyLimit = () => this.#config.historyLimit;
+
+  // Los límites máximos rechazan el plan antes de cambiar el estado.
+  readonly validateLimits = (repeat: number, signals: number) => {
+    if (repeat > this.#config.maxIterations) {
+      throw new RangeError('Iteration limit exceeded');
+    }
+    if (repeat * signals > this.#config.maxSignals) {
+      throw new RangeError('Signal limit exceeded');
+    }
+  };
+
+  readonly canQueue = (pending: number) => {
+    return pending < this.#config.maxPending;
+  };
 
   readonly #warn = (message: string) => {
     if (!this.#config.warnings) {
@@ -71,12 +96,20 @@ export class ResourceMonitor {
   };
 
   readonly record = (chainId: string, durationMs: number, active: number, pending: number) => {
+    if (!this.#config.retainHistory) {
+      return;
+    }
     this.#history[this.#cursor] = Object.freeze({chainId, durationMs, active, pending});
     // Al llenar el buffer, volver al inicio y reemplazar la traza antigua.
     this.#cursor += 1;
     if (this.#cursor === this.#config.historyLimit) {
       this.#cursor = 0;
     }
+  };
+
+  readonly clear = () => {
+    this.#history.length = 0;
+    this.#cursor = 0;
   };
 
   readonly snapshot = (): readonly Trace[] => {
