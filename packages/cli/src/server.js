@@ -1,8 +1,9 @@
+import { readSignalSource } from './source.js';
 import { createServer } from 'node:http';
 import { scanProject } from '@nanostate/scanner';
 import { inspectorHtml, inspectorScript } from '@nanostate/devtools';
 
-export const createInspectorServer = (directory) => {
+export const createInspectorServer = (directory, { source = false } = {}) => {
   return createServer((request, response) => {
     // Solo recursos fijos; no se permite leer archivos arbitrarios por HTTP.
     response.setHeader('Cache-Control', 'no-store');
@@ -19,7 +20,18 @@ export const createInspectorServer = (directory) => {
       response.end();
       return;
     }
-    if (request.url === '/') {
+    if (request.url?.startsWith('/source?')) {
+      if (!source) { response.writeHead(403); response.end(); return; }
+      try {
+        const id = new URL(request.url, 'http://127.0.0.1').searchParams.get('id');
+        const result = readSignalSource(directory, scanProject(directory), id);
+        if (!result) { response.writeHead(404); response.end(); return; }
+        response.writeHead(200, {'Content-Type':'application/json; charset=utf-8'});
+        response.end(JSON.stringify(result));
+      } catch {
+        response.writeHead(404); response.end();
+      }
+    } else if (request.url === '/') {
       response.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
       response.end(inspectorHtml());
     } else if (request.url === '/inspector.js') {
