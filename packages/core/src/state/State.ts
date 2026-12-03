@@ -3,8 +3,8 @@ import { Signal } from '../signal/Signal.js';
 import type { Dispatcher } from '../dispatcher/Dispatcher.js';
 
 export class State<T> {
-  #value: T;
-  readonly #initial: T;
+  #value: T | undefined;
+  #initial: T | undefined;
   #version = 0;
   #sealed = false;
   #disposed = false;
@@ -32,8 +32,19 @@ export class State<T> {
     Object.freeze(this);
   }
 
-  readonly getSnapshot = () => this.#value;
-  readonly getServerSnapshot = () => this.#initial;
+  readonly getSnapshot = (): T => {
+    if (this.#disposed) {
+      throw new Error('State disposed');
+    }
+    return this.#value as T;
+  };
+
+  readonly getServerSnapshot = (): T => {
+    if (this.#disposed) {
+      throw new Error('State disposed');
+    }
+    return this.#initial as T;
+  };
 
   readonly subscribe = (listener: Listener) => {
     if (this.#disposed) {
@@ -66,9 +77,16 @@ export class State<T> {
   };
 
   readonly dispose = () => {
+    if (this.#disposed) {
+      return;
+    }
     this.#disposed = true;
-    this.#dispatcher.cancel(this);
     this.#listeners.clear();
+    this.#signals.length = 0;
+    this.#value = undefined;
+    this.#initial = undefined;
+    this.#dispatcher.unregister(this.port);
+    this.#dispatcher.cancel(this);
   };
 
   readonly set = async (value: T, options: SetOptions): Promise<ExecutionResult> => {
@@ -80,6 +98,9 @@ export class State<T> {
     const plan = this.#dispatcher.validate(options, this.#signals.length);
     const execute = () => this.#apply(value, plan);
     const result = await this.#dispatcher.schedule(plan.blocking, execute);
+    if (result.status === 'completed' && this.#disposed) {
+      return Object.freeze({ ...result, status: 'cancelled' });
+    }
     if (result.status === 'completed' && plan.onComplete) {
       try {
         await plan.onComplete();
@@ -112,7 +133,7 @@ export class State<T> {
     }
 
     // Guardar el valor anterior y confirmar el nuevo.
-    const previous = this.#value;
+    const previous = this.getSnapshot();
     this.#value = value;
     this.#version += 1;
 
