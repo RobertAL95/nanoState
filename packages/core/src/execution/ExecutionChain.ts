@@ -39,6 +39,11 @@ export class ExecutionChain {
     this.#completedIterations += 1;
   };
 
+  // El resultado contiene su propia copia; la cadena no necesita retenerla.
+  readonly release = () => {
+    this.#executed.length = 0;
+  };
+
   readonly result = (status: ChainStatus, error?: unknown): ExecutionResult => {
     // Devolver una copia para proteger el registro interno.
     const executed = Object.freeze([...this.#executed]);
