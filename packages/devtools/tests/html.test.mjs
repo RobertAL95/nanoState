@@ -16,12 +16,13 @@ test('inspector starts and renders a manifest without browser global collisions'
     textContent: '',
     append(child) { this.children.push(child); },
     replaceChildren() { this.children = []; },
-    addEventListener() {}
+    addEventListener() {},
+    setAttribute() {}
   });
   const tree = createElement();
   const detail = createElement();
   const status = createElement();
-  const nodes = { tree, detail, status };
+  const nodes = { tree, detail, status, search: createElement() };
   const location = { file: 'auth.ts', line: 1, column: 1 };
   const manifest = {
     governors: [{
