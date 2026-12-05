@@ -30,6 +30,7 @@ export interface ExecutionScope {
   readonly parent?: ExecutionScope;
   signal?: AbortSignal;
   readonly parallel?: boolean;
+  readonly claim?: (port: object, name: string) => void;
 }
 
 
@@ -140,7 +141,7 @@ export interface EffectContext<T> {
   readonly isLastIteration: boolean;
   readonly set: SetState;
   readonly read: <V>(state: StatePort<V>) => V;
-  readonly emit: (...states: object[]) => void;
+  readonly emit: (...states: Pick<StatePort<unknown>, 'getSnapshot' | 'subscribe'>[]) => void;
   readonly isCurrent: () => boolean;
 }
 
