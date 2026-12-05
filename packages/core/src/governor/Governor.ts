@@ -35,7 +35,7 @@ export class Governor<S extends object> {
         throw new Error('Invalid state declaration');
       }
 
-      const newState = new State(initial, dispatcher);
+      const newState = new State(name, initial, dispatcher);
 
       registeredNames.add(name);
       registeredStates.push(newState);
