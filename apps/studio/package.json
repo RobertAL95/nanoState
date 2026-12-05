@@ -16,6 +16,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
     "@emotion/cache": "^11.14.0",
-    "@mui/material-nextjs": "^7.3.0"
+    "@mui/material-nextjs": "^7.3.0",
+    "@nanostate/scanner": "workspace:*"
   }
 }
