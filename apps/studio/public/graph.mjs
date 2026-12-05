@@ -23,7 +23,8 @@ export const drawGraph = (host,g,s,select,showCode,zoom) => {
  const top=y;const split=y+26;const start=y+46;const branches=group.indices.map((index,col)=>{used.add(index);const x=20+col*500;width=Math.max(width,x+480);return {x,index,signal:s.signals[index]};});
  const maxHeight=Math.max(...branches.map(b=>[...b.signal.children,b.signal].reduce((sum,sg)=>sum+Math.max(76,sg.writes.length*64+(sg.emit!==null?30:0)+12),0)));
  add('rect',{x:8,y:top,width:branches.length*500,height:maxHeight+80,rx:8,fill:'#12302e','fill-opacity':.6,stroke:'#2dd4bf','stroke-dasharray':'6 4'});
- add('text',{x:20,y:top+18,fill:'#5eead4','font-size':12},'Parallel · '+(group.priority.trim()?'Priority':'strict'));
+ const heading=add('text',{x:20,y:top+18,fill:'#5eead4','font-size':12',role:'button',tabindex:0},'Parallel · '+(group.priority.trim()?'Priority':'strict'));
+ const item={kind:'parallel',value:group,state:s};heading.addEventListener('click',()=>select(item));heading.addEventListener('dblclick',()=>showCode(item));heading.addEventListener('keydown',e=>{if(e.key==='Enter')select(item);});
  line('M125 '+previous+' V'+split);
  const join=start+maxHeight+12;
  for(const b of branches){line('M125 '+split+' H'+(b.x+105)+' V'+start);const bottom=branch(b.signal,b.index,b.x,start);line('M'+(b.x+105)+' '+(bottom-24)+' V'+join+' H125');}
