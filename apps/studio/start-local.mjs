@@ -1,0 +1,14 @@
+import {spawn} from 'node:child_process';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+const args=process.argv.slice(2);
+const source=args.includes('--source');
+const directory=args.filter(arg=>arg!=='--source')[0];
+const here=dirname(fileURLToPath(import.meta.url));
+const require=createRequire(import.meta.url);
+const next=require.resolve('next/dist/bin/next');
+const env={...process.env,NANOSTATE_LOCAL:directory?'1':'0',NANOSTATE_PROJECT:directory?resolve(directory):'',NANOSTATE_SOURCE:source?'1':'0'};
+const child=spawn(process.execPath,[next,'dev','--hostname','127.0.0.1','--port','4179'],{cwd:here,env,stdio:'inherit'});
+child.on('error',error=>{console.error(error.message);process.exitCode=1;});
+child.on('exit',code=>{process.exitCode=code??0;});
