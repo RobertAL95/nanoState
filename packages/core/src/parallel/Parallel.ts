@@ -21,14 +21,27 @@ export class Parallel {
 
   readonly indices = () => this.#indices;
 
-  readonly run = async (parent: ExecutionScope, execute: (index: number, scope: ExecutionScope) => Promise<void>) => {
+  readonly run = async (parent: ExecutionScope, execute: (index: number, scope: ExecutionScope) => Promise<void>, signal: AbortSignal) => {
     const controller = new AbortController();
     const abort = () => controller.abort();
-    parent.signal?.addEventListener('abort', abort, { once: true });
-    if (parent.signal?.aborted) abort();
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    const owners = new Map<object, number>();
     const branches = this.#indices.map(index => ({
       index,
-      scope: { pending: new Map<object, PendingValue>(), parent, signal: controller.signal, parallel: true }
+      scope: {
+        pending: new Map<object, PendingValue>(), parent, signal: controller.signal, parallel: true,
+        claim: (port: object, name: string) => {
+          const owner = owners.get(port);
+          if (!this.#priority && owner !== undefined && owner !== index) {
+            const error = new Error('Parallel write conflict: ' + name);
+            if (!failed) { failed = true; failure = error; }
+            abort();
+            throw error;
+          }
+          owners.set(port, index);
+        }
+      }
     }));
     let failed = false;
     let failure: unknown;
@@ -69,7 +82,7 @@ export class Parallel {
         parent.pending.set(key, entry);
       }
     } finally {
-      parent.signal?.removeEventListener('abort', abort);
+      signal.removeEventListener('abort', abort);
       for (const {scope} of branches) scope.pending.clear();
     }
   };
