@@ -33,6 +33,7 @@ export class Dispatcher {
   #exclusive = false;
   readonly #queue: PendingTask[] = [];
   #disposed = false;
+  #publishing = false;
 
   constructor(name: string, resources: ResourceOptions = {}) {
     this.#monitor = new ResourceMonitor(name, resources);
@@ -145,6 +146,7 @@ export class Dispatcher {
 
   readonly stage = <T>(port: StatePort<T>, value: T, scope: ExecutionScope) => {
     const registered = this.#registered(port);
+    scope.claim?.(port, registered.name);
     const previous = this.#pending(port, scope);
     scope.pending.set(port, {
       name: registered.name, value,
@@ -155,6 +157,7 @@ export class Dispatcher {
   };
 
   #publish = (scope: ExecutionScope, ports: readonly object[] = [...scope.pending.keys()]) => {
+    if (this.#publishing) throw new Error('Nested publication is not supported');
     const entries = [...new Set(ports)].flatMap(port => {
       this.#registered(port);
       const entry = scope.pending.get(port);
@@ -164,12 +167,17 @@ export class Dispatcher {
     for (const {entry} of entries) {
       if (entry.revision !== entry.currentRevision()) throw new Error('Concurrent publication conflict: ' + entry.name);
     }
-    const notify: (() => void)[] = [];
-    for (const {port, entry} of entries) {
-      notify.push(entry.commit(entry.value));
-      scope.pending.delete(port);
+    this.#publishing = true;
+    try {
+      const notify: (() => void)[] = [];
+      for (const {port, entry} of entries) {
+        notify.push(entry.commit(entry.value));
+        scope.pending.delete(port);
+      }
+      for (const listener of notify) listener();
+    } finally {
+      this.#publishing = false;
     }
-    for (const listener of notify) listener();
   };
 
   // 2. Decidir si una operación puede comenzar o debe esperar.
@@ -205,6 +213,7 @@ export class Dispatcher {
 
       const mustWait =
         this.#exclusive ||
+        this.#publishing ||
         this.#queue.length > 0 ||
         (blocking && this.#running > 0);
 
@@ -273,12 +282,10 @@ export class Dispatcher {
     if (root) scope.signal = chain.signal();
     const isCurrent = () => this.#active.get(state) === chain &&
       !chain.signal().aborted && !scope.signal?.aborted;
+    const chainSignal = root || !scope.signal ? chain.signal() : AbortSignal.any([chain.signal(), scope.signal]);
     const started = performance.now();
     let lastYield = started;
     let warnedTime = false;
-    let failed = false;
-    let failure: unknown;
-
     // Una señal que falla no puede ocultarse capturando el error de context.set.
     const execute = async (signal: Signal<T>, iteration: number, current: ExecutionScope): Promise<void> => {
       for (const child of signal.children()) {
@@ -287,18 +294,32 @@ export class Dispatcher {
       const live = () => isCurrent() && !current.signal?.aborted;
       if (!live()) return;
       let open = true;
-      const valid = () => open && live();
-      const set: SetState = async (target, next, options) => {
-        if (!valid()) throw new Error('Effect context is closed or cancelled');
-        try {
+      let failed = false;
+      let failure: unknown;
+      let pending: Promise<ExecutionResult> | undefined;
+      const valid = () => open && live() && !failed;
+      const rememberFailure = (error: unknown) => {
+        if (!failed) { failed = true; failure = error; }
+      };
+      const set: SetState = (target, next, options) => {
+        const task = async () => {
+          if (!valid()) throw new Error('Effect context is closed or cancelled');
+          if (pending) throw new Error('Await context.set before starting another transition');
           const result = await this.#applyInternal(target, next, options, current);
           if (result.status === 'failed') throw result.error;
           if (result.status === 'cancelled') throw new Error('Internal transition cancelled');
           return result;
-        } catch (error) {
-          if (!current.parallel) { failed = true; failure = error; }
-          throw error;
-        }
+        };
+        const operation = task();
+        if (!pending) pending = operation;
+        void operation.then(
+          () => { if (pending === operation) pending = undefined; },
+          error => {
+            rememberFailure(error);
+            if (pending === operation) pending = undefined;
+          }
+        );
+        return operation;
       };
       const context = new EffectContext(
         previous, value, chain, signal.index(), valid, iteration, plan.repeat, set,
@@ -308,17 +329,25 @@ export class Dispatcher {
         },
         (...targets) => {
           if (!valid()) throw new Error('Effect context is closed or cancelled');
-          if (current.parallel) throw new Error('Emit after the parallel block');
-          this.#publish(current, targets.length ? targets : undefined);
+          try {
+            if (current.parallel) throw new Error('Emit after the parallel block');
+            if (pending) throw new Error('Await context.set before emitting');
+            this.#publish(current, targets.length ? targets : undefined);
+          } catch (error) {
+            rememberFailure(error);
+            throw error;
+          }
         },
-        current.signal ?? chain.signal()
+        current.parallel && current.signal ? current.signal : chainSignal
       );
       try {
         await signal.execute(context);
+        if (pending) await pending;
         if (failed) throw failure;
         if (live()) chain.record(signal.index());
       } finally {
         open = false;
+        if (pending) await Promise.allSettled([pending]);
       }
       if (!warnedTime) warnedTime = this.#monitor.checkTime(performance.now() - lastYield);
     };
@@ -340,7 +369,7 @@ export class Dispatcher {
           if (group) {
             await group.run(scope, async (member, branch) => {
               await execute(signals[member]!, iteration, branch);
-            });
+            }, chainSignal);
             index = group.indices().at(-1)!;
           } else {
             const signal = signals[index];
