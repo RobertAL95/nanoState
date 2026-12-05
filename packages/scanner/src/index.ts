@@ -2,8 +2,9 @@ import ts from 'typescript';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import type { Manifest, GovernorManifest, StateManifest, SignalManifest, StateKind, TransitionManifest } from '@nanostate/protocol';
-import { walk, locationOf, idOf, stringValue, numberValue, inlineFunction } from './source.js';
+import { walk, locationOf, idOf, stringValue, inlineFunction } from './source.js';
 import { readPropagation } from './propagation.js';
+import { signalIndex, readEnd, readParallel, validateStructure } from './structure.js';
 
 export interface SourceInput {
   file: string;
@@ -69,12 +70,32 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
     const scanTransitions = (root: ts.Node, state: StateManifest | null, signal: SignalManifest | null, phase: TransitionManifest['phase']) => {
       walk(root, node => {
         if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
-        if (node.expression.name.text !== 'set' || effectCalls.has(node)) return;
+        if (effectCalls.has(node)) return;
+        const method = node.expression.name.text;
+        if (method !== 'set' && method !== 'emit') return;
         const receiver = node.expression.expression;
         let target: ts.Expression = receiver;
         let options: ts.Expression | undefined = node.arguments[1];
         const receiverSymbol = symbolOf(receiver);
         const isContext = !!receiverSymbol && contextSymbols.has(receiverSymbol);
+        if (method === 'emit') {
+          if (!isContext || !signal) return;
+          const targets = node.arguments.map(argument => {
+            const target = lookupState(argument);
+            return {
+              stateId: target?.id ?? null, name: target?.name ?? null,
+              resolution: target ? 'resolved' as const : 'dynamic' as const
+            };
+          });
+          const resolution = targets.every(target => target.resolution === 'resolved') ? 'resolved' : 'dynamic';
+          signal.emissions.push({
+            id: idOf(node, file, 'emit'), mode: targets.length ? 'selected' : 'all-pending',
+            phase, targets, resolution, location: locationOf(node, file)
+          });
+          if (resolution === 'dynamic') warn(node, 'DYNAMIC_EMISSION', 'Emission targets cannot be fully resolved');
+          effectCalls.add(node);
+          return;
+        }
         const directState = lookupState(receiver);
         // No confundir Map.set u otras APIs con una transición de nanoState.
         if (isContext) {
@@ -166,13 +187,15 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
         const state = lookupState(call.expression.expression);
         if (!state || !governor.states.includes(state)) return;
         signalCalls.add(call);
-        const index = numberValue(call.arguments[0]);
+        const index = signalIndex(call.arguments[0]);
+        const end = readEnd(call.arguments[3]);
+        const parentIndex = typeof index === 'string' ? Number(index.split('.')[0]) : null;
         const signalName = stringValue(call.arguments[1]);
         const effect = call.arguments[2];
         const signal: SignalManifest = {
           id: idOf(call, file, 'signal'), index, name: signalName ?? '<dynamic>',
-          location: locationOf(call, file), transitions: [], emissions: [], parentIndex: null, end: null,
-          resolution: index !== null && signalName !== null && inlineFunction(effect) ? 'resolved' : 'dynamic'
+          location: locationOf(call, file), transitions: [], emissions: [], parentIndex, end,
+          resolution: index !== null && end !== null && signalName !== null && inlineFunction(effect) ? 'resolved' : 'dynamic'
         };
         state.signals.push(signal);
         if (inlineFunction(effect)) {
@@ -185,8 +208,18 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
         } else {
           warn(call, 'DYNAMIC_EFFECT', 'Effect is not inline');
         }
-        if (index === null) warn(call, 'DYNAMIC_INDEX', 'Signal index is not literal');
+        if (index === null) warn(call, 'DYNAMIC_INDEX', 'Signal index is not a supported literal');
+        if (end === null) warn(call, 'DYNAMIC_END', 'Signal end cannot be resolved');
       });
+
+      walk(definition.body, call => {
+        if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) ||
+            call.expression.name.text !== 'parallel') return;
+        const state = lookupState(call.expression.expression);
+        if (!state || !governor.states.includes(state)) return;
+        state.parallel.push(readParallel(call, file));
+      });
+      for (const state of governor.states) validateStructure(state, manifest.diagnostics);
     });
 
     scanTransitions(source, null, null, 'external');
