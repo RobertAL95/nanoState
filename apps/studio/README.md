@@ -1,11 +1,19 @@
-# nanoState Co-Creator — MVP experimental
+# nanoState Studio
 
-Editor visual estático, independiente del core. Desde la raíz: `pnpm studio` o `node apps/studio/server.mjs 4179`. Abrir http://127.0.0.1:4179. Pruebas: `pnpm test:studio`.
+Aplicación única React 19 / Next.js 16 / MUI 7. Inspector y Co-Creator comparten tema y navegación. Core y scanner permanecen independientes.
 
-Crear Governors, estados, señales internas y bloques Parallel; configurar escrituras, propagación y emisiones ordenadas. Doble clic sobre nodos para inspeccionar el código; los efectos personalizados y Priority se escriben en el panel. Exportar JSON editable y archivos TypeScript por Governor. El código generado requiere @nanostate/core del branch actual; no constituye una aplicación React completa. Las expresiones personalizadas no se ejecutan ni se comprueban en el editor. Validarlas con TypeScript antes de usarlas.
+## Local
 
-El JSON editable es independiente del manifiesto de inspección: no se garantiza reconstrucción arbitraria de TypeScript ni sincronización bidireccional. Los datos se guardan en localStorage del navegador y pueden exportarse. No hay cuentas, backend, colaboración ni IA. El lienzo tiene disposición automática; las conexiones se configuran en propiedades, no mediante arrastre libre. Evitar guardar secretos.
+Desde la raíz: `pnpm install`, `pnpm --filter @nanostate/scanner... build`, `pnpm studio examples/static-inspector --source`. Abrir http://127.0.0.1:4179. Sin argumento de directorio, `pnpm studio` abre modo importación. `--source` habilita lectura de fragmentos por ID únicamente en loopback. El CLI original sigue disponible como compatibilidad durante la migración.
 
 ## Vercel
 
-Importar RobertAL95/nanoState en Vercel, seleccionar la rama Co-Creator para el despliegue (o configurarla como Production Branch), Root Directory apps/studio. Usar Other / configuración de vercel.json, output public; sin variables de entorno ni dependencias. El servidor local no se despliega. Verificar el deployment antes de compartirlo. No se ha publicado automáticamente.
+Root Directory: apps/studio; Framework: Next.js; branch Co-Creator; incluir archivos fuera de Root Directory. Usar configuración de vercel.json. No activar NANOSTATE_LOCAL ni NANOSTATE_SOURCE. El Inspector público importa Manifest v2; no lee disco del visitante. Generar el manifiesto localmente con `node packages/cli/src/index.js scan examples/static-inspector > manifest.json`.
+
+## Co-Creator
+
+Modelo editable JSON, guardado local, exportación TypeScript, código por bloque, señales internas, Parallel y Priority. No ejecuta código de usuario. Sin arrastre libre, IA, sincronización bidireccional de código arbitrario ni cuentas. La web oficial será otro proyecto del monorepo y no se implementa todavía.
+
+## Validación
+
+`pnpm test:studio` comprueba modelo y servidor heredado; `pnpm --filter @nanostate/studio build` valida el nuevo frontend. Verificar ambas pestañas en navegador. El lockfile requiere regeneración con pnpm install antes de desplegar.
