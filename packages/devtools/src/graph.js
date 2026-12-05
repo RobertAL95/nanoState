@@ -23,9 +23,28 @@ export const renderGraph = (document, parent, governor, state, selectState) => {
   parent.append(viewport);
   const svg = svgElement('svg', {role:'img', 'aria-label':'Possible propagation graph'});
   viewport.append(svg);
-  let height = 170;
-  for (const signal of state.signals) height += Math.max(90, signal.transitions.length * 72 + 20);
-  const width = 820;
+  // Cada unidad es una señal secuencial o un bloque concurrente.
+  const groups = state.parallel ?? [];
+  const used = new Set();
+  const units = [];
+  const main = state.signals.filter(signal => typeof signal.index === 'number');
+  const rowsFor = signal => [
+    ...state.signals.filter(child => child.parentIndex === signal.index),
+    signal
+  ];
+  const rowsHeight = rows => rows.reduce((height, signal) =>
+    height + Math.max(90, (signal.transitions.length + (signal.emissions ?? []).length) * 72 + 20), 0);
+  for (const signal of main) {
+    if (used.has(signal.id)) continue;
+    const group = groups.find(item => item.resolution === 'resolved' && item.signalIds.includes(signal.id));
+    const members = group ? group.signalIds.map(id => main.find(item => item.id === id)).filter(Boolean) : [signal];
+    const branches = members.map(rowsFor);
+    for (const rows of branches) for (const row of rows) used.add(row.id);
+    units.push({group, branches, height: Math.max(...branches.map(rowsHeight)) + (group ? 90 : 0)});
+  }
+  const unresolved = state.signals.filter(signal => !used.has(signal.id));
+  const height = 250 + units.reduce((sum, unit) => sum + unit.height, 0) + rowsHeight(unresolved);
+  const width = Math.max(820, ...units.map(unit => unit.branches.length * 820));
   svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
   let zoom = 1;
   const resize = () => {
@@ -82,19 +101,62 @@ export const renderGraph = (document, parent, governor, state, selectState) => {
   node(20, 12, governor.name, 'Governor', '#a5b4fc');
   line('M145 64 V84');
   node(20, 84, state.name, state.kind, colors[state.kind] ?? colors.unclassified);
-  let y = 164;
-  let previousBottom = 136;
-  for (const signal of state.signals) {
-    line('M145 '+previousBottom+' V'+y);
-    node(20,y,'['+(signal.index ?? '?')+'] '+signal.name,'Signal', '#a5b4fc');
-    previousBottom = y+52;
+  const drawRows = (rows, x, start) => {
+    let y = start;
+    let bottom = start;
+    for (const signal of rows) {
+      if (bottom !== y) line('M'+(x+145)+' '+bottom+' V'+y);
+      const label = signal.parentIndex != null ? 'Internal · parent '+signal.parentIndex : 'Signal';
+      node(x+20,y,'['+(signal.index ?? '?')+'] '+signal.name,label+(signal.end === true ? ' · END' : ''),signal.end === true ? '#4ade80' : '#a5b4fc');
+      bottom = y+52;
     signal.transitions.forEach((transition, index) => {
       const target = governor.states.find(item => item.id === transition.targetStateId);
       const targetY = y + index*72;
-      line('M270 '+(y+26)+' H340 V'+(targetY+26)+' H490', true);
-      svg.append(svgElement('text',{x:350,y:targetY+18,fill:'#a5b4c7','font-size':11},transition.propagation.mode+' · '+transition.phase));
-      node(490,targetY,transition.target,target?.kind ?? 'dynamic',colors[target?.kind] ?? colors.unclassified,transition.targetStateId);
+      line('M'+(x+270)+' '+(y+26)+' H'+(x+340)+' V'+(targetY+26)+' H'+(x+490), true);
+      svg.append(svgElement('text',{x:x+350,y:targetY+18,fill:'#a5b4c7','font-size':11},transition.propagation.mode+' · '+transition.phase));
+      node(x+490,targetY,transition.target,target?.kind ?? 'dynamic',colors[target?.kind] ?? colors.unclassified,transition.targetStateId);
     });
-    y += Math.max(90, signal.transitions.length*72+20);
+      (signal.emissions ?? []).forEach((emission, index) => {
+        const targetY = y + (signal.transitions.length+index)*72;
+        line('M'+(x+270)+' '+(y+26)+' H'+(x+340)+' V'+(targetY+26)+' H'+(x+490), true);
+        const names = emission.mode === 'all-pending' ? 'All pending' : emission.targets.map(target => target.name ?? '?').join(' → ');
+        node(x+490,targetY,names,'emit() · '+emission.phase,'#facc15');
+      });
+      y += Math.max(90, (signal.transitions.length+(signal.emissions ?? []).length)*72+20);
+    }
+    return bottom;
+  };
+  let y = 164;
+  let previousBottom = 136;
+  for (const unit of units) {
+    if (!unit.group) {
+      line('M145 '+previousBottom+' V'+y);
+      previousBottom = drawRows(unit.branches[0],0,y);
+    } else {
+      const groupWidth = unit.branches.length*820-20;
+      svg.append(svgElement('rect',{x:8,y,width:groupWidth,height:unit.height-10,rx:10,fill:'#12302e','fill-opacity':.45,stroke:'#2dd4bf','stroke-dasharray':'6 4'}));
+      svg.append(svgElement('text',{x:20,y:y+22,fill:'#5eead4','font-size':14},'Parallel · '+(unit.group.conflictPolicy === 'priority' ? 'Priority' : 'strict')));
+      const split = y+38;
+      const join = y+unit.height-25;
+      line('M145 '+previousBottom+' V'+split);
+      unit.branches.forEach((rows,index) => {
+        const x = index*820;
+        line('M145 '+split+' H'+(x+145)+' V'+(y+55));
+        const bottom = drawRows(rows,x,y+55);
+        line('M'+(x+145)+' '+bottom+' V'+join+' H145');
+      });
+      previousBottom = join;
+    }
+    y += unit.height;
+  }
+  if (unresolved.length) {
+    svg.append(svgElement('text',{x:20,y:y+15,fill:'#facc15','font-size':13},'Unresolved declarations (not execution order)'));
+    y += 28;
+    drawRows(unresolved,0,y);
+    y += rowsHeight(unresolved);
+  }
+  if (state.signals.length) {
+    if (!unresolved.length) line('M145 '+previousBottom+' V'+y);
+    node(20,y,'Final publication','Only on successful cycle','#4ade80');
   }
 };
