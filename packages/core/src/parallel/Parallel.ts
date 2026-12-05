@@ -27,6 +27,8 @@ export class Parallel {
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
     const owners = new Map<object, number>();
+    let failed = false;
+    let failure: unknown;
     const branches = this.#indices.map(index => ({
       index,
       scope: {
@@ -43,8 +45,6 @@ export class Parallel {
         }
       }
     }));
-    let failed = false;
-    let failure: unknown;
     try {
       await Promise.allSettled(branches.map(async ({index, scope}) => {
         try {
@@ -70,6 +70,9 @@ export class Parallel {
         const first = candidates[0]!;
         let entry = first.entry;
         if (candidates.length > 1) {
+          if (candidates.some(candidate => candidate.entry.revision !== entry.revision)) {
+            throw new Error('Concurrent publication conflict: ' + entry.name);
+          }
           if (!this.#priority) throw new Error('Parallel write conflict: ' + entry.name);
           const value = this.#priority(Object.freeze({
             state: entry.name,
