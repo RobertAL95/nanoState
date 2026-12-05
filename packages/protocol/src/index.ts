@@ -1,6 +1,11 @@
 // El manifiesto describe posibilidades estáticas, nunca ejecuciones reales.
 export type StateKind = 'transaction' | 'common' | 'consequence' | 'unclassified';
 export type Resolution = 'resolved' | 'dynamic';
+// Los índices internos son texto, no números decimales.
+export type ManifestSignalIndex = number | `${number}.${number}`;
+export type PublicationPolicy = 'on-success';
+export type ConflictPolicy = 'strict' | 'priority' | 'dynamic';
+
 export type PropagationMode = 'silent' | 'all' | 'until' | 'dynamic';
 
 export interface SourceLocation {
@@ -32,13 +37,41 @@ export interface TransitionManifest {
   location: SourceLocation;
 }
 
+export interface EmissionTargetManifest {
+  stateId: string | null;
+  name: string | null;
+  resolution: Resolution;
+}
+
+// El orden del array conserva el orden de los argumentos de emit().
+export interface EmissionManifest {
+  id: string;
+  mode: 'selected' | 'all-pending';
+  phase: TransitionManifest['phase'];
+  targets: EmissionTargetManifest[];
+  resolution: Resolution;
+  location: SourceLocation;
+}
+
+export interface ParallelManifest {
+  id: string;
+  indices: (number | null)[];
+  signalIds: (string | null)[];
+  conflictPolicy: ConflictPolicy;
+  resolution: Resolution;
+  location: SourceLocation;
+}
+
 export interface SignalManifest {
   id: string;
-  index: number | null;
+  index: ManifestSignalIndex | null;
+  parentIndex: number | null;
+  end: boolean | null;
   name: string;
   location: SourceLocation;
   resolution: Resolution;
   transitions: TransitionManifest[];
+  emissions: EmissionManifest[];
 }
 
 export interface StateManifest {
@@ -49,6 +82,7 @@ export interface StateManifest {
   resolution: Resolution;
   location: SourceLocation;
   signals: SignalManifest[];
+  parallel: ParallelManifest[];
 }
 
 export interface GovernorManifest {
@@ -66,7 +100,8 @@ export interface ScanDiagnostic {
 }
 
 export interface Manifest {
-  version: 1;
+  version: 2;
+  publication: PublicationPolicy;
   governors: GovernorManifest[];
   externalTransitions: TransitionManifest[];
   diagnostics: ScanDiagnostic[];

@@ -1,6 +1,38 @@
 // Los tipos describen qué datos recibe y devuelve cada parte del motor.
 // T representa el tipo del valor de un estado: number, string, etc.
 export type Listener = () => void;
+export type SignalIndex = number | `${number}.${number}`;
+
+export interface SignalOptions {
+  readonly end?: true;
+}
+
+export interface PriorityConflict {
+  readonly state: string;
+  readonly candidates: readonly { readonly signal: number; readonly value: unknown }[];
+}
+
+export interface ParallelOptions {
+  readonly Priority?: (conflict: PriorityConflict) => unknown;
+}
+
+// Datos temporales de una ejecución; nunca se guardan en el Governor.
+export interface PendingValue {
+  readonly name: string;
+  readonly value: unknown;
+  readonly revision: number;
+  readonly currentRevision: () => number;
+  readonly commit: (value: unknown) => () => void;
+}
+
+export interface ExecutionScope {
+  readonly pending: Map<object, PendingValue>;
+  readonly parent?: ExecutionScope;
+  signal?: AbortSignal;
+  readonly parallel?: boolean;
+  readonly claim?: (port: object, name: string) => void;
+}
+
 
 // Elegir exactamente una modalidad de propagación.
 export interface IterationOptions {
@@ -90,7 +122,7 @@ export type ChainStatus =
 export interface ExecutionResult {
   readonly status: ChainStatus;
   readonly version: number;
-  readonly executed: readonly number[];
+  readonly executed: readonly SignalIndex[];
   readonly error?: unknown;
   readonly completedIterations?: number;
   readonly executedCount?: number;
@@ -103,11 +135,13 @@ export interface EffectContext<T> {
   readonly chainId: string;
   readonly version: number;
   readonly signal: AbortSignal;
-  readonly index: number;
+  readonly index: SignalIndex;
   readonly iteration: number;
   readonly totalIterations: number;
   readonly isLastIteration: boolean;
   readonly set: SetState;
+  readonly read: <V>(state: StatePort<V>) => V;
+  readonly emit: (...states: Pick<StatePort<unknown>, 'getSnapshot' | 'subscribe'>[]) => void;
   readonly isCurrent: () => boolean;
 }
 
@@ -119,7 +153,8 @@ export interface StatePort<T> {
   readonly getServerSnapshot: () => T;
   readonly subscribe: (listener: Listener) => () => void;
   readonly set: (value: T, options: SetOptions) => Promise<ExecutionResult>;
-  readonly signal: (index: number, name: string, effect: Effect<T>) => void;
+  readonly signal: (index: SignalIndex, name: string, effect: Effect<T>, options?: SignalOptions) => void;
+  readonly parallel: (indices: readonly number[], options?: ParallelOptions) => void;
 }
 
 export type StateFactory = <T>(name: string, initial: T) => StatePort<T>;

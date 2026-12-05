@@ -12,7 +12,11 @@ export type {
   ResourceOptions,
   IterationOptions,
   Trace,
-  GovernorInstance
+  GovernorInstance,
+  SignalIndex,
+  SignalOptions,
+  ParallelOptions,
+  PriorityConflict
 } from './contracts/index.js';
 
 // Esta es la entrada pública. Las clases internas no se exportan aquí.
