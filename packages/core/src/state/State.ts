@@ -158,6 +158,7 @@ export class State<T> {
     if (Object.is(value, previous)) {
       // Una escritura explícita sin cambio también cuenta para conflictos paralelos.
       if (scope.parallel) this.#dispatcher.stage(this.port, value, scope);
+      if (root) this.#dispatcher.cancel(this);
       return Object.freeze({ status: 'unchanged', version: this.#version, executed: Object.freeze([]) });
     }
     this.#version += 1;
