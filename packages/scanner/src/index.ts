@@ -22,7 +22,7 @@ const classify = (node: ts.Node): StateKind => {
 };
 
 export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
-  const manifest: Manifest = { version: 1, governors: [], externalTransitions: [], diagnostics: [] };
+  const manifest: Manifest = { version: 2, publication: 'on-success', governors: [], externalTransitions: [], diagnostics: [] };
 
   for (const input of inputs) {
     const file = input.file.replaceAll('\\', '/');
@@ -153,7 +153,7 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
           id: idOf(declaration, file, 'state'), name: stateName ?? '<dynamic>',
           binding: declaration.name.text, kind: classify(declaration),
           resolution: stateName === null ? 'dynamic' : 'resolved',
-          location: locationOf(declaration, file), signals: []
+          location: locationOf(declaration, file), signals: [], parallel: []
         };
         stateBindings.set(declaration, state);
         governor.states.push(state);
@@ -171,7 +171,7 @@ export const scanSources = (inputs: readonly SourceInput[]): Manifest => {
         const effect = call.arguments[2];
         const signal: SignalManifest = {
           id: idOf(call, file, 'signal'), index, name: signalName ?? '<dynamic>',
-          location: locationOf(call, file), transitions: [],
+          location: locationOf(call, file), transitions: [], emissions: [], parentIndex: null, end: null,
           resolution: index !== null && signalName !== null && inlineFunction(effect) ? 'resolved' : 'dynamic'
         };
         state.signals.push(signal);
