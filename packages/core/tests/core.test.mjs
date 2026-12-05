@@ -465,3 +465,79 @@ test('resource limits include internal signals', async () => {
   await assert.rejects(instance.states.x.set(1, {all:true}), /Signal limit/);
   assert.equal(instance.states.x.getSnapshot(), 0);
 });
+
+test('successful child propagation remains private until the root completes', async () => {
+  const events = [];
+  const instance = govern('Child', ({state}) => {
+    const root = state('root', 0);
+    const a = state('a', 0);
+    a.signal(0, 'child', context => {assert.equal(context.value, 2);});
+    root.signal(0, 'prepare', async context => {
+      await context.set(a, 2, {all:true});
+      assert.equal(a.getSnapshot(), 0);
+      assert.equal(context.read(a), 2);
+    });
+    root.signal(1, 'done', () => {events.push('done');});
+    return {root,a};
+  }).instantiate();
+  instance.states.a.subscribe(() => events.push('published'));
+  assert.equal((await instance.states.root.set(1, {all:true})).status, 'completed');
+  assert.deepEqual(events, ['done','published']);
+});
+
+test('a failed child cannot be converted into a successful parent by catching its error', async () => {
+  let next = false;
+  const instance = govern('Child failure', ({state}) => {
+    const root = state('root', 0);
+    const a = state('a', 0);
+    a.signal(0, 'fail', () => {throw new Error('child failed');});
+    root.signal(0, 'child', async context => {
+      try {await context.set(a, 1, {all:true});} catch {}
+    });
+    root.signal(1, 'next', () => {next = true;});
+    return {root,a};
+  }).instantiate();
+  assert.equal((await instance.states.root.set(1, {all:true})).status, 'failed');
+  assert.equal(next, false);
+  assert.equal(instance.states.a.getSnapshot(), 0);
+});
+
+test('parallel conflict aborts a sibling before the block can finish', async () => {
+  let aborted = false;
+  const instance = govern('Strict conflict', ({state}) => {
+    const x = state('x', 0);
+    const target = state('target', 0);
+    x.signal(0, 'first', async context => {
+      const wait = new Promise(resolve => context.signal.addEventListener('abort', () => {
+        aborted = true; resolve();
+      }, {once:true}));
+      await context.set(target, 1, {silent:true});
+      await wait;
+    });
+    x.signal(1, 'second', async context => {
+      await context.set(target, 2, {silent:true});
+    });
+    x.parallel([0,1]);
+    return {x,target};
+  }).instantiate();
+  assert.equal((await instance.states.x.set(1, {all:true})).status, 'failed');
+  assert.equal(aborted, true);
+  assert.equal(instance.states.target.getSnapshot(), 0);
+});
+
+test('an emitted state is not published twice if it did not change', async () => {
+  let notifications = 0;
+  const instance = govern('No duplicate', ({state}) => {
+    const root = state('root', 0);
+    const target = state('target', 0);
+    root.signal(0, 'emit', async context => {
+      await context.set(target, 1, {silent:true});
+      context.emit(target);
+      context.emit(target);
+    });
+    return {root,target};
+  }).instantiate();
+  instance.states.target.subscribe(() => notifications++);
+  assert.equal((await instance.states.root.set(1, {all:true})).status, 'completed');
+  assert.equal(notifications, 1);
+});
