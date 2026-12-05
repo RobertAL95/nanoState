@@ -1,8 +1,8 @@
-import type { ExecutionResult, ChainStatus } from '../contracts/index.js';
+import type { ExecutionResult, ChainStatus, SignalIndex } from '../contracts/index.js';
 
 export class ExecutionChain {
   readonly #controller = new AbortController();
-  readonly #executed: number[] = [];
+  readonly #executed: SignalIndex[] = [];
   readonly #historyLimit: number;
   #executedCount = 0;
   #completedIterations = 0;
@@ -28,7 +28,7 @@ export class ExecutionChain {
     this.#controller.abort();
   };
 
-  readonly record = (index: number) => {
+  readonly record = (index: SignalIndex) => {
     this.#executedCount += 1;
     if (this.#executed.length < this.#historyLimit) {
       this.#executed.push(index);
