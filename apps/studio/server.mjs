@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {resolve} from 'node:path';
 const root = new URL('./public/',import.meta.url);
 const assets = new Map([['/','index.html'],['/index.html','index.html'],['/style.css','style.css'],['/app.mjs','app.mjs'],['/model.mjs','model.mjs'],['/graph.mjs','graph.mjs'],['/demo.mjs','demo.mjs']]);
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8'};
@@ -20,4 +21,4 @@ export const startStudio = (port=4179) => {
  server.listen(port,'127.0.0.1',()=>console.log('nanoState Co-Creator: http://127.0.0.1:'+port));
  return server;
 };
-if(process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1])startStudio(Number(process.argv[2]??4179));
+if(process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1]))startStudio(Number(process.argv[2]??4179));
