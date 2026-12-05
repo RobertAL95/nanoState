@@ -8,7 +8,7 @@
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
-    "studio": "node apps/studio/server.mjs",
+    "studio": "node apps/studio/start-local.mjs",
     "test:studio": "node --test apps/studio/tests/*.test.mjs"
   }
 }
