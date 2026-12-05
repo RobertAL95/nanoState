@@ -1,17 +1,22 @@
 import type {
   ExecutionResult, SetOptions, ResourceOptions, StatePort,
-  PropagationPlan, SetState, Trace
+  PropagationPlan, SetState, Trace, ExecutionScope, PendingValue
 } from '../contracts/index.js';
 import { ExecutionChain } from '../execution/ExecutionChain.js';
 import { EffectContext } from '../execution/EffectContext.js';
 import { ResourceMonitor } from '../diagnostics/ResourceMonitor.js';
+import type { Parallel } from '../parallel/Parallel.js';
 import type { Signal } from '../signal/Signal.js';
 
 // El registro almacena estados de distintos tipos. El puerto público
 // conserva el tipo original; esta unión interna necesita borrar ese tipo.
 interface RegisteredState {
   key: object;
-  apply: (value: never, options: SetOptions) => Promise<ExecutionResult>;
+  name: string;
+  apply: (value: never, options: SetOptions, scope: ExecutionScope) => Promise<ExecutionResult>;
+  read: () => unknown;
+  revision: () => number;
+  commit: (value: never) => () => void;
 }
 
 interface PendingTask {
@@ -115,6 +120,58 @@ export class Dispatcher {
     return plan;
   };
 
+  readonly validateWorkload = (repeat: number, count: number) => {
+    this.#monitor.validateLimits(repeat, count);
+  };
+
+  readonly report = (error: unknown) => {
+    try { console.error('[nanoState] Execution failed:', error); } catch { /* Diagnóstico aislado. */ }
+  };
+
+  #registered = (port: object): RegisteredState => {
+    const registered = this.#internal.get(port);
+    if (!registered) throw new Error('Expected a state from the same Governor');
+    return registered;
+  };
+
+  #pending = (port: object, scope: ExecutionScope): PendingValue | undefined => {
+    return scope.pending.get(port) ?? (scope.parent ? this.#pending(port, scope.parent) : undefined);
+  };
+
+  readonly read = <T>(port: StatePort<T>, scope: ExecutionScope): T => {
+    const entry = this.#pending(port, scope);
+    return (entry ? entry.value : this.#registered(port).read()) as T;
+  };
+
+  readonly stage = <T>(port: StatePort<T>, value: T, scope: ExecutionScope) => {
+    const registered = this.#registered(port);
+    const previous = this.#pending(port, scope);
+    scope.pending.set(port, {
+      name: registered.name, value,
+      revision: previous?.revision ?? registered.revision(),
+      currentRevision: registered.revision,
+      commit: next => registered.commit(next as never)
+    });
+  };
+
+  #publish = (scope: ExecutionScope, ports: readonly object[] = [...scope.pending.keys()]) => {
+    const entries = [...new Set(ports)].flatMap(port => {
+      this.#registered(port);
+      const entry = scope.pending.get(port);
+      return entry ? [{port, entry}] : [];
+    });
+    // Verificar todos los conflictos antes de publicar cualquier snapshot.
+    for (const {entry} of entries) {
+      if (entry.revision !== entry.currentRevision()) throw new Error('Concurrent publication conflict: ' + entry.name);
+    }
+    const notify: (() => void)[] = [];
+    for (const {port, entry} of entries) {
+      notify.push(entry.commit(entry.value));
+      scope.pending.delete(port);
+    }
+    for (const listener of notify) listener();
+  };
+
   // 2. Decidir si una operación puede comenzar o debe esperar.
   readonly schedule = (
     blocking: boolean,
@@ -201,103 +258,115 @@ export class Dispatcher {
     }
   };
 
-  // 4. Ejecutar cada vuelta desde la señal cero.
+  // 4. Recorrer la lista; cada señal interna termina antes de su padre.
   readonly run = async <T>(
     state: object,
     chain: ExecutionChain,
     previous: T,
     value: T,
     signals: readonly Signal<T>[],
-    plan: PropagationPlan
+    groups: ReadonlyMap<number, Parallel>,
+    plan: PropagationPlan,
+    scope: ExecutionScope,
+    root: boolean
   ): Promise<ExecutionResult> => {
-    const isCurrent = () => {
-      return this.#active.get(state) === chain && !chain.signal().aborted;
-    };
-
-    // Crear esta función una sola vez por cadena, no por señal.
-    const set: SetState = async (target, next, options) => {
-      if (!isCurrent()) {
-        return chain.result('cancelled');
-      }
-      return this.#applyInternal(target, next, options);
-    };
-
+    if (root) scope.signal = chain.signal();
+    const isCurrent = () => this.#active.get(state) === chain &&
+      !chain.signal().aborted && !scope.signal?.aborted;
     const started = performance.now();
     let lastYield = started;
     let warnedTime = false;
+    let failed = false;
+    let failure: unknown;
+
+    // Una señal que falla no puede ocultarse capturando el error de context.set.
+    const execute = async (signal: Signal<T>, iteration: number, current: ExecutionScope): Promise<void> => {
+      for (const child of signal.children()) {
+        await execute(child, iteration, current);
+      }
+      const live = () => isCurrent() && !current.signal?.aborted;
+      if (!live()) return;
+      let open = true;
+      const valid = () => open && live();
+      const set: SetState = async (target, next, options) => {
+        if (!valid()) throw new Error('Effect context is closed or cancelled');
+        try {
+          const result = await this.#applyInternal(target, next, options, current);
+          if (result.status === 'failed') throw result.error;
+          if (result.status === 'cancelled') throw new Error('Internal transition cancelled');
+          return result;
+        } catch (error) {
+          if (!current.parallel) { failed = true; failure = error; }
+          throw error;
+        }
+      };
+      const context = new EffectContext(
+        previous, value, chain, signal.index(), valid, iteration, plan.repeat, set,
+        target => {
+          if (!valid()) throw new Error('Effect context is closed or cancelled');
+          return this.read(target, current);
+        },
+        (...targets) => {
+          if (!valid()) throw new Error('Effect context is closed or cancelled');
+          if (current.parallel) throw new Error('Emit after the parallel block');
+          this.#publish(current, targets.length ? targets : undefined);
+        },
+        current.signal ?? chain.signal()
+      );
+      try {
+        await signal.execute(context);
+        if (failed) throw failure;
+        if (live()) chain.record(signal.index());
+      } finally {
+        open = false;
+      }
+      if (!warnedTime) warnedTime = this.#monitor.checkTime(performance.now() - lastYield);
+    };
 
     try {
-      if (!isCurrent()) {
-        return chain.result('cancelled');
-      }
+      if (!isCurrent()) return chain.result('cancelled');
       if (plan.silent) {
+        if (root) this.#publish(scope);
         return chain.result('silent');
       }
-
-      this.#monitor.checkPlan(plan.repeat, plan.limit + 1);
+      let workload = 0;
+      for (let index = 0; index <= plan.limit; index++) workload += signals[index]!.size();
+      this.#monitor.checkPlan(plan.repeat, workload);
 
       for (let iteration = 1; iteration <= plan.repeat; iteration++) {
-        if (!isCurrent()) {
-          return chain.result('cancelled');
-        }
-
         for (let index = 0; index <= chain.limit(); index++) {
-          if (!isCurrent()) {
-            return chain.result('cancelled');
-          }
-
-          const signal = signals[index];
-          if (!signal) {
-            throw new Error('Missing signal');
-          }
-
-          const context = new EffectContext(
-            previous, value, chain, index, isCurrent,
-            iteration, plan.repeat, set
-          );
-
-          await signal.execute(context);
-          chain.record(index);
-
-          if (!warnedTime) {
-            warnedTime = this.#monitor.checkTime(performance.now() - lastYield);
+          if (!isCurrent()) return chain.result('cancelled');
+          const group = groups.get(index);
+          if (group) {
+            await group.run(scope, async (member, branch) => {
+              await execute(signals[member]!, iteration, branch);
+            });
+            index = group.indices().at(-1)!;
+          } else {
+            const signal = signals[index];
+            if (!signal) throw new Error('Missing signal');
+            await execute(signal, iteration, scope);
           }
         }
-
-        if (!isCurrent()) {
-          return chain.result('cancelled');
-        }
+        if (!isCurrent()) return chain.result('cancelled');
         chain.completeIteration();
-
-        const shouldYield =
-          plan.yieldEvery > 0 &&
-          iteration % plan.yieldEvery === 0 &&
-          iteration < plan.repeat;
-
-        if (shouldYield) {
+        if (plan.yieldEvery > 0 && iteration % plan.yieldEvery === 0 && iteration < plan.repeat) {
           await this.#yieldToHost();
           lastYield = performance.now();
         }
       }
-
+      if (root) this.#publish(scope);
       return chain.result('completed');
     } catch (error) {
-      if (!isCurrent()) {
-        return chain.result('cancelled');
-      }
+      if (!isCurrent()) return chain.result('cancelled');
+      if (root) this.report(error);
+      chain.cancel();
       return chain.result('failed', error);
     } finally {
-      if (this.#active.get(state) === chain) {
-        this.#active.delete(state);
-      }
+      if (this.#active.get(state) === chain) this.#active.delete(state);
       chain.release();
       if (!this.#disposed) {
-        this.#monitor.record(
-          chain.id(),
-          performance.now() - started,
-          this.#active.size,
-          this.#queue.length
-        );
+        this.#monitor.record(chain.id(), performance.now() - started, this.#active.size, this.#queue.length);
       }
     }
   };
@@ -311,10 +380,14 @@ export class Dispatcher {
   // 5. Las transiciones internas no esperan su propio bloqueo.
   readonly register = <T>(
     key: object,
+    name: string,
     port: StatePort<T>,
-    apply: (value: T, options: SetOptions) => Promise<ExecutionResult>
+    apply: (value: T, options: SetOptions, scope: ExecutionScope) => Promise<ExecutionResult>,
+    read: () => T,
+    revision: () => number,
+    commit: (value: T) => () => void
   ) => {
-    this.#internal.set(port, { key, apply });
+    this.#internal.set(port, { key, name, apply, read, revision, commit });
   };
 
   readonly unregister = <T>(port: StatePort<T>) => {
@@ -341,7 +414,7 @@ export class Dispatcher {
     this.#monitor.clear();
   };
 
-  readonly #applyInternal = <T>(port: StatePort<T>, value: T, options: SetOptions) => {
+  readonly #applyInternal = <T>(port: StatePort<T>, value: T, options: SetOptions, scope: ExecutionScope) => {
     const registered = this.#internal.get(port);
     if (!registered) {
       throw new Error('context.set requires a state from the same Governor');
@@ -351,7 +424,7 @@ export class Dispatcher {
     }
 
     // El puerto y el valor ya comparten T en la API pública.
-    return registered.apply(value as never, options);
+    return registered.apply(value as never, options, scope);
   };
 
   readonly diagnostics = (): readonly Trace[] => this.#monitor.snapshot();
