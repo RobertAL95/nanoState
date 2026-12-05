@@ -15,6 +15,9 @@ main { display:grid; grid-template-columns:minmax(230px, 28%) 1fr; min-height:80
 aside, section { padding:20px; } aside { border-right:1px solid #334155; }
 button { font:inherit; color:inherit; background:#1e293b; border:1px solid #475569; border-radius:6px; padding:8px; text-align:left; cursor:pointer; }
 button:hover, button:focus { border-color:#a5b4fc; } .state { display:block; width:100%; margin:6px 0; }
+article.internal { margin-left:24px; border-left:3px solid #818cf8; }
+article.parallel { border-color:#2dd4bf; }
+.emission { color:#facc15; }
 article { border:1px solid #475569; padding:14px; margin:12px 0; border-radius:8px; }
 .toolbar { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
 .search { box-sizing:border-box; width:100%; padding:10px; border-radius:6px; border:1px solid #475569; background:#172131; color:inherit; }
@@ -119,12 +122,31 @@ const showState = (governor, state) => {
   }
   if (view === 'Graph') { renderGraph(document, detail, governor, state, selectState); return; }
   if (view === 'Source') { showSource(state, detail); return; }
+  element('p', 'Publicación final: solo al completar correctamente el ciclo. Las emisiones explícitas pueden adelantarla.', detail, 'muted');
+  for (const group of state.parallel ?? []) {
+    const card = element('article', '', detail, 'parallel');
+    element('h3', 'Parallel [' + group.indices.map(index => index ?? '?').join(', ') + ']', card);
+    element('p', 'Conflictos: ' + group.conflictPolicy, card);
+    element('small', formatLocation(group), card);
+    if (group.resolution === 'dynamic') element('p', 'Bloque no resuelto', card, 'dynamic');
+  }
   if (!state.signals.length) element('p', 'Sin señales identificadas.', detail);
   for (const signal of state.signals) {
-    const card = element('article', '', detail);
-    element('h3', '[' + (signal.index ?? '?') + '] ' + signal.name, card);
+    const card = element('article', '', detail, signal.parentIndex != null ? 'internal' : undefined);
+    element('h3', '[' + (signal.index ?? '?') + '] ' + signal.name + (signal.end === true ? ' · END' : ''), card);
+    if (signal.parentIndex != null) element('p', 'Interna de señal ' + signal.parentIndex + ' · se ejecuta antes del efecto padre', card, 'muted');
     element('small', formatLocation(signal), card);
     for (const transition of signal.transitions) showTransition(transition, card);
+    for (const emission of signal.emissions ?? []) {
+      element('p', 'emit() · ' + emission.phase, card, 'emission');
+      if (emission.mode === 'all-pending') element('p', 'Todos los cambios pendientes', card);
+      for (const [index, target] of emission.targets.entries()) {
+        const label = (index+1) + '. ' + (target.name ?? 'Destino dinámico');
+        if (target.stateId) action(label, card, () => selectState(target.stateId));
+        else element('p', label, card, 'dynamic');
+      }
+      element('small', formatLocation(emission), card);
+    }
     if (signal.resolution === 'dynamic') element('p', 'Declaración dinámica', card, 'dynamic');
   }
 };
@@ -135,7 +157,7 @@ const render = nextManifest => {
   let current = null;
   element('h2', 'Governors (' + manifest.governors.length + ')', tree);
   for (const governor of manifest.governors) {
-    const states = governor.states.filter(state => !query || [governor.name, state.name, state.kind, ...state.signals.map(signal => signal.name)].some(name => name.toLowerCase().includes(query)));
+    const states = governor.states.filter(state => !query || [governor.name, state.name, state.kind, ...state.signals.flatMap(signal => [signal.name, String(signal.index ?? '')]), ...(state.parallel ?? []).map(group => group.conflictPolicy)].some(name => name.toLowerCase().includes(query)));
     if (query && !states.length && !governor.name.toLowerCase().includes(query)) continue;
     const group = element('details', '', tree);
     group.open = true;
