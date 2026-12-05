@@ -20,16 +20,20 @@ const choose=item=>{
  selected=item;
  if(item.kind==='governor'){governor=item.value;state=null;}
  if(item.kind==='state')state=item.value;
- if(item.kind==='signal')state=item.state;
+ if(item.kind==='signal'||item.kind==='parallel')state=item.state;
  refresh();
 };
 const uniqueName=(prefix,items)=>{let i=1;while(items.some(item=>item.name===prefix+i))i++;return prefix+i;};
 const blockCode=item=>{
  if(item.kind==='governor')return generateGovernor(item.value);
  if(item.kind==='state'){
-  const s=item.value;return generateGovernor({...governor,states:[s]});
+  const s=item.value;
+  const value=JSON.parse(s.initial);
+  const type=value===null||typeof value==='object'?'unknown':typeof value;
+  return '/** @nanoState '+s.kind+' */\nconst '+s.name+' = state<'+type+'>('+JSON.stringify(s.name)+', '+JSON.stringify(value)+');';
  }
  if(item.kind==='signal')return generateSignal(item.state.name,item.value,item.index,item.end);
+ if(item.kind==='parallel')return item.state.name+'.parallel('+JSON.stringify(item.value.indices)+(item.value.priority.trim()?', { Priority: ({ state, candidates }) => {\n'+item.value.priority+'\n} }':'')+');';
  return '';
 };
 const showCode=item=>{try{$('blockCode').textContent=blockCode(item);$('dialog').showModal();}catch(error){status(error.message,true);}};
@@ -68,6 +72,10 @@ const properties=()=>{
    if(!confirm('¿Eliminar estado y señales?'))return;
    governor.states=governor.states.filter(s=>s!==v);state=null;selected={kind:'governor',value:governor};refresh();
   });
+ }else if(item.kind==='parallel'){
+  field('Índices consecutivos',v.indices.join(','),n=>v.indices=n.split(',').map(x=>x.trim()===''?NaN:Number(x)));
+  field('Priority personalizado',v.priority,n=>v.priority=n,'textarea');
+  button('Eliminar bloque',host,()=>{state.parallel=state.parallel.filter(g=>g!==v);selected={kind:'state',value:state};refresh();});
  }else{
   field('Nombre de señal',v.name,n=>v.name=n);
   field('Efecto TypeScript (opcional)',v.code,n=>v.code=n,'textarea');
