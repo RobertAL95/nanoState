@@ -282,7 +282,10 @@ export class Dispatcher {
     if (root) scope.signal = chain.signal();
     const isCurrent = () => this.#active.get(state) === chain &&
       !chain.signal().aborted && !scope.signal?.aborted;
-    const chainSignal = root || !scope.signal ? chain.signal() : AbortSignal.any([chain.signal(), scope.signal]);
+    const parentSignal = root ? undefined : scope.signal;
+    const chainSignal = chain.signal();
+    parentSignal?.addEventListener('abort', chain.cancel, { once: true });
+    if (parentSignal?.aborted) chain.cancel();
     const started = performance.now();
     let lastYield = started;
     let warnedTime = false;
@@ -392,6 +395,7 @@ export class Dispatcher {
       chain.cancel();
       return chain.result('failed', error);
     } finally {
+      parentSignal?.removeEventListener('abort', chain.cancel);
       if (this.#active.get(state) === chain) this.#active.delete(state);
       chain.release();
       if (!this.#disposed) {
