@@ -22,7 +22,7 @@ export default function Inspector(){
   useEffect(()=>{
     if(process.env.NEXT_PUBLIC_STUDIO_LOCAL!=='1')return;
     let active=true;
-    const refresh=async()=>{try{const response=await fetch('/api/manifest',{cache:'no-store'});if(!response.ok)throw new Error('Scanner local no disponible');const data=checkManifest(await response.json());if(active){setManifest(data);setLocalMode(true);setSelected(old=>data.governors.some(g=>g.states.some(s=>s.id===old))?old:data.governors.flatMap(g=>g.states)[0]?.id??null);setError('');}}catch(e){if(active)setError(e.message);}};
+    const refresh=async()=>{try{const response=await fetch('/api/manifest',{cache:'no-store'});if(!response.ok)throw new Error('Scanner local no disponible');const data=checkManifest(await response.json());if(active){setManifest(data);setLocalMode(true);setSelected(old=>old==='external'||data.governors.some(g=>g.states.some(s=>s.id===old))?old:data.governors.flatMap(g=>g.states)[0]?.id??null);setError('');}}catch(e){if(active)setError(e.message);}};
     refresh();const timer=setInterval(refresh,2500);return()=>{active=false;clearInterval(timer);};
   },[]);
   const governor=manifest?.governors.find(g=>g.states.some(s=>s.id===selected));
