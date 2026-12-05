@@ -7,9 +7,9 @@ import {demoProject} from '../public/demo.mjs';
 import {drawGraph} from '../public/graph.mjs';
 
 const unique=(prefix,items)=>{let i=1;while(items.some(x=>x.name===prefix+i))i++;return prefix+i;};
-const field=(label,value,onChange,options,multiline=false)=><TextField size="small" fullWidth label={label} value={value} onChange={e=>onChange(e.target.value)} select={!!options} multiline={multiline} minRows={multiline?3:undefined}>{options?.map(o=><MenuItem key={o} value={o}>{o}</MenuItem>)}</TextField>;
+const field=(label,value,onChange,options,multiline=false)=><TextField size="small" fullWidth label={label} value={value??''} onChange={e=>onChange(e.target.value)} select={!!options} multiline={multiline} minRows={multiline?3:undefined}>{options?.map(o=><MenuItem key={o} value={o}>{o}</MenuItem>)}</TextField>;
 const locate=(project,selection)=>{
- const g=project.governors[selection.g],s=g?.states[selection.s];
+ const g=project.governors[selection.g],s=selection.kind==='governor'?undefined:g?.states[selection.s];
  const parent=s?.signals[selection.i];
  const value=selection.kind==='governor'?g:selection.kind==='state'?s:selection.kind==='parallel'?s?.parallel[selection.p]:selection.c==null?parent:parent?.children[selection.c];
  return {g,s,parent,value};
