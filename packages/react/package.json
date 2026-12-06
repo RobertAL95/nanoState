@@ -1,7 +1,7 @@
 {
   "name": "@nanostate/react",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0-alpha.1",
+  "private": false,
   "type": "module",
   "exports": {
     ".": {
@@ -26,5 +26,29 @@
     "@types/react": "^19.2.0",
     "jsdom": "^26.1.0",
     "typescript": "5.8.3"
-  }
+  },
+  "description": "React bindings for nanoState with isolated Governors and selective subscriptions.",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RobertAL95/nanoState.git",
+    "directory": "packages/react"
+  },
+  "bugs": {
+    "url": "https://github.com/RobertAL95/nanoState/issues"
+  },
+  "homepage": "https://github.com/RobertAL95/nanoState#readme",
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "keywords": [
+    "nanostate",
+    "state-management",
+    "typescript",
+    "react"
+  ]
 }
