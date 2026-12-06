@@ -1,7 +1,7 @@
 {
   "name": "@nanostate/core",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0-alpha.1",
+  "private": false,
   "type": "module",
   "exports": {
     ".": {
@@ -16,5 +16,29 @@
   },
   "devDependencies": {
     "typescript": "5.8.3"
-  }
+  },
+  "description": "Lightweight, deterministic state and effect orchestration.",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RobertAL95/nanoState.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/RobertAL95/nanoState/issues"
+  },
+  "homepage": "https://github.com/RobertAL95/nanoState#readme",
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "keywords": [
+    "nanostate",
+    "state-management",
+    "typescript",
+    "orchestration"
+  ]
 }
