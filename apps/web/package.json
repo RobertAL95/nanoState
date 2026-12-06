@@ -5,7 +5,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next dev"
+    "start": "next start"
+  },
+  "engines": {
+    "node": "22.x"
   },
   "dependencies": {
     "next": "^16.0.0",
